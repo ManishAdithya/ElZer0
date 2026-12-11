@@ -304,8 +304,36 @@ public final class Database {
         return out;
     }
 
-    /** Read-only view of the raw dictionary, for snapshotting. */
-    Map<ByteString, Object> rawDict() {
-        return dict;
+    /**
+     * A point-in-time copy of the whole dataset, for the background AOF rewrite.
+     *
+     * <p>Real Redis calls fork(): the child process gets a copy-on-write view of memory for free
+     * and serializes it while the parent keeps serving. The JVM can't fork, so we pay for an
+     * explicit copy instead, on the event-loop thread (the only thread allowed to read the
+     * live collections). It is a <em>shallow</em> copy: container structures are duplicated
+     * but the byte[] values inside are shared, which is safe because stored values are never
+     * mutated in place. The expensive part (encoding and writing to disk) then happens on a
+     * background thread without touching live data. Trade-off: the copy is O(keys + elements)
+     * and briefly pauses the server, and needs extra memory for the copied structures.
+     */
+    public java.util.List<SnapshotEntry> snapshot() {
+        long now = now();
+        java.util.List<SnapshotEntry> out = new ArrayList<>(dict.size());
+        for (Map.Entry<ByteString, Object> e : dict.entrySet()) {
+            long when = expires.get(e.getKey());
+            if (when >= 0 && when <= now) {
+                continue; // already expired: don't resurrect it in the new file
+            }
+            Object v = e.getValue();
+            Object copy = switch (v) {
+                case byte[] b -> b;
+                case RedisList l -> new RedisList(l);
+                case RedisHash h -> new RedisHash(h);
+                case RedisSet s -> new RedisSet(s);
+                default -> throw new IllegalStateException("unknown value type " + v.getClass());
+            };
+            out.add(new SnapshotEntry(e.getKey(), copy, when));
+        }
+        return out;
     }
 }

@@ -35,6 +35,7 @@ public final class CommandRegistry {
         ListCommands.register(r);
         HashCommands.register(r);
         SetCommands.register(r);
+        ServerCommands.register(r);
         return r;
     }
 

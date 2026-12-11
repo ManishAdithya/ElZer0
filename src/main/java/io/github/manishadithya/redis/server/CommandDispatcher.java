@@ -66,6 +66,12 @@ final class CommandDispatcher {
 
     void call(Client c, Command cmd, byte[][] args) {
         boolean write = cmd.has(CommandFlag.WRITE);
+        if (write && c.server.aof() != null && c.server.aof().lastWriteError() != null) {
+            // Refuse writes we can't persist rather than acknowledging data that would be lost.
+            c.addError("MISCONF Errors writing to the AOF file: " + c.server.aof().lastWriteError().getMessage());
+            return;
+        }
+        c.server.commandExecuted();
         c.propagate = write ? args : null;
         try {
             cmd.execute(c, args);

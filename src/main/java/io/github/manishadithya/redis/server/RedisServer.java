@@ -1,6 +1,8 @@
 package io.github.manishadithya.redis.server;
 
 import io.github.manishadithya.redis.command.CommandRegistry;
+import io.github.manishadithya.redis.persistence.AofLoader;
+import io.github.manishadithya.redis.persistence.AppendOnlyFile;
 import io.github.manishadithya.redis.store.Database;
 
 import java.io.IOException;
@@ -53,6 +55,12 @@ public final class RedisServer {
     private long nextClientId = 1;
     private int boundPort;
 
+    private AppendOnlyFile aof;
+    private boolean loading;
+    private final long startTime = System.currentTimeMillis();
+    private long totalCommands;
+    private long totalConnections;
+
     public RedisServer(ServerConfig config) {
         this.config = config;
         this.dispatcher = new CommandDispatcher(CommandRegistry.createDefault());
@@ -64,6 +72,10 @@ public final class RedisServer {
     public synchronized void start() throws IOException {
         if (running) {
             throw new IllegalStateException("already started");
+        }
+        if (config.appendOnly()) {
+            loadAppendOnlyFile();
+            aof = AppendOnlyFile.open(config.aofPath(), config.appendFsync());
         }
         selector = Selector.open();
         serverChannel = ServerSocketChannel.open();
@@ -108,9 +120,68 @@ public final class RedisServer {
         return db;
     }
 
+    public AppendOnlyFile aof() {
+        return aof;
+    }
+
+    public int connectedClients() {
+        return clients.size();
+    }
+
+    public long totalCommands() {
+        return totalCommands;
+    }
+
+    public long totalConnections() {
+        return totalConnections;
+    }
+
+    public long uptimeMillis() {
+        return System.currentTimeMillis() - startTime;
+    }
+
+    void commandExecuted() {
+        totalCommands++;
+    }
+
     /** Called after every write command that changed the dataset, with what should be logged. */
     void propagate(byte[][] args) {
-        // Persistence hooks in here.
+        if (aof != null && !loading) {
+            aof.append(args);
+        }
+    }
+
+    /**
+     * Replays the AOF through the normal command path using an internal client with no socket.
+     * Runs before the port is bound, so no client can observe a half-loaded dataset.
+     */
+    private void loadAppendOnlyFile() throws IOException {
+        long t0 = System.currentTimeMillis();
+        Client loader = new Client(0, null, this);
+        loading = true;
+        try {
+            AofLoader.Result r = AofLoader.load(config.aofPath(), args -> {
+                dispatcher.execute(loader, args);
+                loader.out.clear(); // replies go nowhere
+            });
+            if (r.commands() > 0 || r.truncated()) {
+                Log.info("DB loaded from append only file: %d commands, %d keys in %.3f seconds",
+                        r.commands(), db.size(), (System.currentTimeMillis() - t0) / 1000.0);
+            }
+        } finally {
+            loading = false;
+        }
+    }
+
+    /** BGREWRITEAOF: snapshot on the loop thread, serialize on the rewrite thread. */
+    public void startAofRewrite() {
+        if (aof == null) {
+            throw new io.github.manishadithya.redis.RedisException("ERR AOF is disabled (start the server with --appendonly yes)");
+        }
+        if (aof.rewriteInProgress()) {
+            throw new io.github.manishadithya.redis.RedisException("ERR Background append only file rewriting already in progress");
+        }
+        aof.startRewrite(db.snapshot());
     }
 
     // ------------------------------------------------------------------ event loop
@@ -191,6 +262,7 @@ public final class RedisServer {
                 continue;
             }
             clients.add(c);
+            totalConnections++;
         }
     }
 
@@ -227,6 +299,11 @@ public final class RedisServer {
      * without ever registering interest in OP_WRITE (that would cost an extra select round-trip).
      */
     private void beforeSleep() {
+        // AOF first, replies second: a client must never see +OK for a write that could still
+        // be lost because it was only in our memory. (With appendfsync always this fsyncs here.)
+        if (aof != null) {
+            aof.flush();
+        }
         if (pendingWrites.isEmpty()) {
             return;
         }
@@ -283,6 +360,13 @@ public final class RedisServer {
         // Active expiry may use at most 25% of the cron interval (Redis: ACTIVE_EXPIRE_CYCLE_SLOW_TIME_PERC).
         long budgetNanos = 1_000_000_000L / config.hz() / 4;
         db.activeExpireCycle(budgetNanos);
+        if (aof != null) {
+            aof.checkRewriteDone();
+            if (aof.shouldAutoRewrite(config.autoAofRewriteMinSize(), config.autoAofRewritePercentage())) {
+                Log.info("Starting automatic rewriting of AOF on %d%% growth", config.autoAofRewritePercentage());
+                aof.startRewrite(db.snapshot());
+            }
+        }
         for (Client c : clients) {
             c.in.shrinkIfIdle(1024 * 1024, 4 * 1024);
         }
@@ -310,6 +394,13 @@ public final class RedisServer {
             selector.close();
         } catch (IOException ignored) {
             // nothing useful to do
+        }
+        if (aof != null) {
+            try {
+                aof.close(); // final write + fsync
+            } catch (IOException e) {
+                Log.warn("Error closing the AOF: %s", e.getMessage());
+            }
         }
     }
 
