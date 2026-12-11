@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ElZer0 — a Redis-compatible server, from zero</title>
+  <meta name="description" content="ElZer0: a Redis-compatible in-memory server built from scratch in Java 21. One thread, one selector, zero dependencies.">
+  <meta name="theme-color" content="#EEEBE4">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,300..900&family=JetBrains+Mono:wght@400;600;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' fill='%23FF4F00'/><text x='32' y='46' font-family='monospace' font-size='38' font-weight='800' text-anchor='middle' fill='%230D0D0D'>0</text></svg>">
+</head>
+<body>
+  <a class="skip" href="#console">Skip to the live console</a>
+
+  <!-- ================================================================ top bar -->
+  <header class="bar">
+    <a class="bar__brand" href="#top" aria-label="ElZer0 home"><span class="bar__zero">0</span>ElZer0</a>
+    <nav class="bar__nav" aria-label="Sections">
+      <a href="#console">Console</a>
+      <a href="#stream">Stream</a>
+      <a href="#expiry">Expiry</a>
+      <a href="#blocking">BLPOP</a>
+      <a href="#aof">AOF</a>
+      <a href="#numbers">Numbers</a>
+    </nav>
+    <button class="xray-toggle" id="xray" type="button" aria-pressed="false" title="See the page as raw RESP bytes (R)">
+      <span class="xray-toggle__dot"></span>X-RAY <kbd>R</kbd>
+    </button>
+    <a class="bar__gh" href="https://github.com/ManishAdithya/ElZer0">Source ↗</a>
+  </header>
+
+  <!-- the event-loop dial: needle follows scroll progress, phases light up -->
+  <aside class="dial" aria-hidden="true">
+    <svg viewBox="0 0 120 120">
+      <circle class="dial__track" cx="60" cy="60" r="50"/>
+      <circle class="dial__progress" cx="60" cy="60" r="50" pathLength="100"/>
+      <g class="dial__needle"><line x1="60" y1="60" x2="60" y2="16"/><circle cx="60" cy="16" r="4"/></g>
+      <circle cx="60" cy="60" r="3" class="dial__hub"/>
+    </svg>
+    <ol class="dial__phases">
+      <li data-phase="0">beforeSleep</li>
+      <li data-phase="1">select()</li>
+      <li data-phase="2">handle</li>
+      <li data-phase="3">cron</li>
+    </ol>
+  </aside>
+
+  <main id="top">
+    <!-- ============================================================== hero -->
+    <section class="hero">
+      <div class="hero__grid" aria-hidden="true"></div>
+      <p class="eyebrow mono">RESP2 · JAVA 21 · java.nio · 0 RUNTIME DEPENDENCIES</p>
+      <h1 class="hero__title" data-resp-decode aria-label="ElZer0">ElZer0</h1>
+      <p class="hero__lede">
+        A Redis-compatible server written from scratch.
+        <strong>One thread. One selector. Every byte accounted for.</strong>
+        <code>redis-cli</code>, <code>redis-benchmark</code> and Jedis connect to it unmodified.
+      </p>
+      <div class="hero__ctas">
+        <a class="btn btn--ink" href="#console">Talk to it ↓</a>
+        <a class="btn" href="https://github.com/ManishAdithya/ElZer0">Read the source ↗</a>
+      </div>
+
+      <dl class="spec" aria-label="Key figures">
+        <div class="spec__cell"><dt>Peak pipelined</dt><dd><span data-count="1816860" data-format="compact">0</span><small>req/s</small></dd></div>
+        <div class="spec__cell"><dt>Tests</dt><dd><span data-count="126">0</span><small>unit + IT</small></dd></div>
+        <div class="spec__cell"><dt>Commands</dt><dd><span data-count="57">0</span><small>RESP2</small></dd></div>
+        <div class="spec__cell"><dt>Threads on the hot path</dt><dd><span data-count="1">0</span><small>always</small></dd></div>
+      </dl>
+
+      <div class="ticker mono" aria-hidden="true"><span id="ticker"></span></div>
+    </section>
+
+    <!-- ============================================================== console -->
+    <section class="sec" id="console">
+      <header class="sec__head">
+        <p class="sec__no mono">01 / CONSOLE</p>
+        <h2 class="sec__title" data-resp-decode>Talk to it.</h2>
+        <p class="sec__kicker">This is a working port of ElZer0's command layer, running in your browser. Type a command and watch it cross the wire as RESP, go through the single event loop, and come back as a reply.</p>
+      </header>
+
+      <div class="console">
+        <div class="term" id="term">
+          <div class="term__bar"><span></span><span></span><span></span><p class="mono">redis-cli -h elzer0 -p 6379</p></div>
+          <div class="term__out mono" id="termOut" role="log" aria-live="polite"></div>
+          <form class="term__in mono" id="termForm" autocomplete="off">
+            <label for="termInput" class="term__prompt">elzer0:6379&gt;</label>
+            <input id="termInput" spellcheck="false" placeholder="SET hello world EX 30" autocapitalize="off">
+          </form>
+        </div>
+
+        <div class="wire" aria-hidden="true">
+          <div class="wire__lane wire__lane--req"><span class="wire__label mono">REQUEST · client → server</span><div class="wire__track" id="reqTrack"></div></div>
+          <div class="wire__loop">
+            <svg viewBox="0 0 200 200" class="loopring">
+              <circle cx="100" cy="100" r="78" class="loopring__ring"/>
+              <circle cx="100" cy="100" r="78" class="loopring__arc" id="loopArc" pathLength="100"/>
+              <text x="100" y="96" class="loopring__label">EVENT</text>
+              <text x="100" y="116" class="loopring__label">LOOP</text>
+            </svg>
+            <p class="mono wire__stage" id="wireStage">idle · select() sleeping</p>
+          </div>
+          <div class="wire__lane wire__lane--rep"><span class="wire__label mono">REPLY · server → client</span><div class="wire__track" id="repTrack"></div></div>
+        </div>
+      </div>
+
+      <div class="chips" id="chips">
+        <button type="button" class="chip mono">SET user:1 ada</button>
+        <button type="button" class="chip mono">INCR visits</button>
+        <button type="button" class="chip mono">LPUSH jobs a b c</button>
+        <button type="button" class="chip mono">LRANGE jobs 0 -1</button>
+        <button type="button" class="chip mono">HSET car make tesla year 2024</button>
+        <button type="button" class="chip mono">HGETALL car</button>
+        <button type="button" class="chip mono">SET temp x PX 4000</button>
+        <button type="button" class="chip mono">PTTL temp</button>
+        <button type="button" class="chip mono">LPUSH user:1 oops</button>
+        <button type="button" class="chip mono">MULTI; INCR a; INCR a; EXEC</button>
+        <button type="button" class="chip mono">PING; PING; PING; PING</button>
+      </div>
+      <p class="note mono">Tip: separate commands with <b>;</b> to pipeline them. They travel in one TCP write and come back in one.</p>
+    </section>
+
+    <!-- ============================================================== stream -->
+    <section class="sec sec--ink" id="stream">
+      <header class="sec__head">
+        <p class="sec__no mono">02 / THE BYTE STREAM</p>
+        <h2 class="sec__title" data-resp-decode>TCP doesn't know what a command is.</h2>
+        <p class="sec__kicker">One <code>read()</code> can return half a command, or forty of them. ElZer0's parser is a resumable state machine: it consumes whole arguments as soon as they arrive and parks mid-command until the next segment lands. Chop the stream yourself.</p>
+      </header>
+
+      <div class="stream">
+        <div class="stream__controls">
+          <label class="mono" for="segSize">segment size <output id="segSizeOut">7</output> bytes</label>
+          <input type="range" id="segSize" min="1" max="40" value="7">
+          <button class="btn btn--paper" id="segRun" type="button">Send segments ▶</button>
+          <button class="btn btn--ghost" id="segRandom" type="button">Random split</button>
+        </div>
+        <div class="stream__bytes mono" id="streamBytes" aria-label="Bytes of three pipelined commands"></div>
+        <div class="stream__state">
+          <div><p class="mono k">parser state</p><p class="mono v" id="pState">waiting for '*'</p></div>
+          <div><p class="mono k">args missing</p><p class="mono v" id="pMissing">0</p></div>
+          <div><p class="mono k">bulk len pending</p><p class="mono v" id="pBulk">-1</p></div>
+          <div><p class="mono k">commands parsed</p><p class="mono v" id="pDone">0 / 3</p></div>
+        </div>
+        <ol class="stream__parsed mono" id="streamParsed"></ol>
+      </div>
+    </section>
+
+    <!-- ============================================================== expiry -->
+    <section class="sec" id="expiry">
+      <header class="sec__head">
+        <p class="sec__no mono">03 / EXPIRY</p>
+        <h2 class="sec__title" data-resp-decode>Every key dies twice.</h2>
+        <p class="sec__kicker"><b>Lazily</b>, the moment someone touches it after its deadline. And <b>actively</b>: ten times a second the server samples 20 random keys with a TTL, deletes the dead ones, and samples again if more than 25% were dead. Hover a cell to "read" it.</p>
+      </header>
+
+      <div class="lab">
+        <canvas id="expiryCanvas" class="lab__canvas" aria-label="Simulation of 600 keys expiring"></canvas>
+        <div class="lab__side">
+          <div class="meter"><p class="mono k">live keys</p><p class="v" id="mLive">0</p></div>
+          <div class="meter"><p class="mono k">expired, not yet reclaimed</p><p class="v v--orange" id="mStale">0</p></div>
+          <div class="meter"><p class="mono k">reclaimed · active / lazy</p><p class="v" id="mReclaimed">0 / 0</p></div>
+          <div class="meter"><p class="mono k">last cycle</p><p class="mono" id="mCycle">—</p></div>
+          <label class="mono" for="ttlShare">keys with a TTL <output id="ttlShareOut">70</output>%</label>
+          <input type="range" id="ttlShare" min="10" max="100" value="70">
+          <label class="lab__switch mono"><input type="checkbox" id="activeOn" checked> active expiry cycle</label>
+          <button class="btn btn--ink" id="expReset" type="button">Refill keyspace</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================== blocking -->
+    <section class="sec sec--orange" id="blocking">
+      <header class="sec__head">
+        <p class="sec__no mono">04 / BLPOP</p>
+        <h2 class="sec__title" data-resp-decode>Blocking, without blocking.</h2>
+        <p class="sec__kicker">The event-loop thread can never wait, or nobody could push. So "blocked" is just a state of the client: it's parked in a FIFO under the key with no reply. A push marks the key ready, and after the command completes, waiters are served first-come, first-served.</p>
+      </header>
+
+      <div class="blpop">
+        <div class="blpop__clients" id="bpClients"></div>
+        <div class="blpop__key">
+          <p class="mono k">key</p>
+          <p class="blpop__name mono">jobs</p>
+          <div class="blpop__list" id="bpList"></div>
+        </div>
+        <div class="blpop__actions">
+          <button class="btn btn--ink" id="bpBlock" type="button">+ client: BLPOP jobs 0</button>
+          <button class="btn btn--ink" id="bpPush" type="button">RPUSH jobs ▸</button>
+          <button class="btn btn--ghost-ink" id="bpPush3" type="button">RPUSH × 3</button>
+          <p class="mono blpop__log" id="bpLog">0 clients parked · loop free</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================== AOF -->
+    <section class="sec" id="aof">
+      <header class="sec__head">
+        <p class="sec__no mono">05 / PERSISTENCE</p>
+        <h2 class="sec__title" data-resp-decode>Write it down before you say OK.</h2>
+        <p class="sec__kicker">Every write is appended to the AOF before the reply leaves. Pull the plug mid-write and the file ends in half a command, which was never acknowledged, so recovery cuts it off. Compaction rewrites history into the shortest equivalent log.</p>
+      </header>
+
+      <div class="aof">
+        <div class="aof__tape mono" id="aofTape" aria-live="polite"></div>
+        <div class="aof__panel">
+          <fieldset class="aof__policy">
+            <legend class="mono k">appendfsync</legend>
+            <label><input type="radio" name="fsync" value="always"> always <small>fsync before every reply</small></label>
+            <label><input type="radio" name="fsync" value="everysec" checked> everysec <small>background thread, ≤1s lost</small></label>
+            <label><input type="radio" name="fsync" value="no"> no <small>the OS decides</small></label>
+          </fieldset>
+          <div class="aof__buttons">
+            <button class="btn btn--ink" id="aofWrite" type="button">Write traffic</button>
+            <button class="btn btn--danger" id="aofCrash" type="button">⚡ Pull the plug</button>
+            <button class="btn" id="aofRecover" type="button" disabled>Restart &amp; replay</button>
+            <button class="btn" id="aofRewrite" type="button">BGREWRITEAOF</button>
+          </div>
+          <dl class="aof__stats mono">
+            <div><dt>file size</dt><dd id="aofSize">0 B</dd></div>
+            <div><dt>fsynced up to</dt><dd id="aofSynced">0 B</dd></div>
+            <div><dt>dataset</dt><dd id="aofData">{}</dd></div>
+          </dl>
+          <p class="mono aof__msg" id="aofMsg">Server running. Send some writes.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================== numbers -->
+    <section class="sec sec--ink" id="numbers">
+      <header class="sec__head">
+        <p class="sec__no mono">06 / NUMBERS</p>
+        <h2 class="sec__title" data-resp-decode>Measured, not guessed.</h2>
+        <p class="sec__kicker">Pipeline depth 16, 50 clients, 5M requests per test. Real Redis 7.4 and ElZer0 ran in Docker on the same network. Then Java Flight Recorder found the hot spots: a backlog memmove that ate 33% of the loop's CPU, an allocation on every command lookup, and a fresh ByteBuffer on every read.</p>
+      </header>
+
+      <div class="bench" id="bench" role="table" aria-label="Requests per second, pipelined">
+        <div class="bench__legend mono" role="row">
+          <span role="columnheader"><i class="sw sw--redis"></i>Redis 7.4</span>
+          <span role="columnheader"><i class="sw sw--before"></i>ElZer0 before profiling</span>
+          <span role="columnheader"><i class="sw sw--after"></i>ElZer0 after</span>
+        </div>
+      </div>
+      <p class="note note--paper mono">Honest footnote: higher than Redis here does <b>not</b> mean faster than Redis. Redis does per-command bookkeeping ElZer0 skips (stats, keyspace notifications, LRU clock, ACLs), and the JVM's GC frees memory on other cores. Unpipelined, both hit the same ~120k req/s network ceiling.</p>
+    </section>
+
+    <!-- ============================================================== architecture -->
+    <section class="sec" id="arch">
+      <header class="sec__head">
+        <p class="sec__no mono">07 / ANATOMY</p>
+        <h2 class="sec__title" data-resp-decode>Five packages. No magic.</h2>
+      </header>
+      <div class="anatomy">
+        <article class="part"><p class="part__pkg mono">server/</p><h3>The loop</h3><p>One <code>Selector</code>. Reads 16 KB at a time into per-client buffers, flushes the AOF, then every reply, once per iteration.</p><p class="part__file mono">RedisServer · Client · BlockingManager · PubSub</p></article>
+        <article class="part"><p class="part__pkg mono">protocol/</p><h3>The wire</h3><p>A resumable RESP2 state machine. Inline commands, pipelining, binary-safe, hard limits on every length.</p><p class="part__file mono">RespParser · RespWriter · ByteBuf</p></article>
+        <article class="part"><p class="part__pkg mono">command/</p><h3>The verbs</h3><p>A <code>Command</code> interface, an allocation-free case-insensitive registry, Redis's exact error strings.</p><p class="part__file mono">Strings · Keys · Lists · Hashes · Sets · Tx</p></article>
+        <article class="part"><p class="part__pkg mono">store/</p><h3>The memory</h3><p>Binary-safe <code>ByteString</code> keys, an expire table with O(1) random sampling, and immutable values.</p><p class="part__file mono">Database · ExpireTable · GlobMatcher</p></article>
+        <article class="part"><p class="part__pkg mono">persistence/</p><h3>The record</h3><p>Group-committed AOF with three fsync policies, torn-tail recovery, and a rewrite without <code>fork()</code>.</p><p class="part__file mono">AppendOnlyFile · AofLoader · AofRewriter</p></article>
+      </div>
+    </section>
+
+    <!-- ============================================================== run -->
+    <section class="sec sec--ink run" id="run">
+      <h2 class="run__title" data-resp-decode>Run it.</h2>
+      <div class="run__cmds">
+        <div class="cmd"><code>git clone https://github.com/ManishAdithya/ElZer0 &amp;&amp; cd ElZer0</code><button class="copy" type="button">copy</button></div>
+        <div class="cmd"><code>mvn package &amp;&amp; java -jar target/redis-clone.jar --appendonly yes</code><button class="copy" type="button">copy</button></div>
+        <div class="cmd"><code>docker run -it --rm redis redis-cli -h host.docker.internal</code><button class="copy" type="button">copy</button></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot mono">
+    <p>ElZer0 · built by <a href="https://github.com/ManishAdithya">Manish Adithya</a> · this page, like the server, has zero dependencies</p>
+    <p>Press <kbd>R</kbd> for X-RAY</p>
+  </footer>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
