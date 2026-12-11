@@ -22,6 +22,34 @@ class ByteBufTest {
     }
 
     @Test
+    void doesNotShiftALargeBacklogJustToMakeRoom() {
+        // 100 consumed bytes, 1000 unread: moving 1000 bytes to free only 100 would have to be
+        // repeated on every append, so the buffer grows instead (one copy, then lots of headroom).
+        ByteBuf buf = new ByteBuf(1100);
+        buf.writeBytes(new byte[1100]);
+        buf.advanceReader(100);
+        buf.ensureWritable(50);
+        assertTrue(buf.capacity() >= 2200, "doubled instead of compacting: " + buf.capacity());
+        assertEquals(1000, buf.readableBytes());
+    }
+
+    @Test
+    void nioViewsTrackIndices() {
+        ByteBuf buf = new ByteBuf(16);
+        buf.writeAscii("hello");
+        buf.advanceReader(1);
+        java.nio.ByteBuffer r = buf.nioReadable();
+        assertEquals(1, r.position());
+        assertEquals(5, r.limit());
+        java.nio.ByteBuffer w = buf.nioWritable();
+        assertEquals(5, w.position());
+        assertEquals(buf.capacity(), w.limit());
+        w.put((byte) '!');
+        buf.advanceWriter(1);
+        assertEquals("ello!", buf.toString());
+    }
+
+    @Test
     void growsWhenCompactingIsNotEnough() {
         ByteBuf buf = new ByteBuf(16);
         buf.writeBytes(new byte[100]);

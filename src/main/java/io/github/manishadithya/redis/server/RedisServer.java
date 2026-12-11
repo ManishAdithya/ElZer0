@@ -8,14 +8,12 @@ import io.github.manishadithya.redis.store.Database;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.StandardSocketOptions;
-import java.nio.ByteBuffer;
 import java.nio.channels.ClosedSelectorException;
 import java.nio.channels.SelectionKey;
 import java.nio.channels.Selector;
 import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
 import java.util.ArrayList;
-import java.util.Iterator;
 import java.util.concurrent.CountDownLatch;
 
 /**
@@ -210,13 +208,9 @@ public final class RedisServer {
                 // Sleep until the next cron tick or the earliest BLPOP timeout, whichever is first.
                 long wakeAt = Math.min(nextCron, blocking.nextDeadline());
                 long timeout = Math.max(1, wakeAt - System.currentTimeMillis());
-                selector.select(timeout);
-                Iterator<SelectionKey> it = selector.selectedKeys().iterator();
-                while (it.hasNext()) {
-                    SelectionKey key = it.next();
-                    it.remove();
-                    handleKey(key);
-                }
+                // The Consumer form of select() hands ready keys over directly, without filling and
+                // iterating the selected-key HashSet (one less iterator allocation per iteration).
+                selector.select(this::handleKey, timeout);
                 long now = System.currentTimeMillis();
                 blocking.expireTimeouts(now);
                 if (now >= nextCron) {
@@ -295,7 +289,7 @@ public final class RedisServer {
      */
     private void handleRead(Client c) throws IOException {
         c.in.ensureWritable(READ_CHUNK);
-        int n = c.channel.read(ByteBuffer.wrap(c.in.array(), c.in.writeIndex(), c.in.writableBytes()));
+        int n = c.channel.read(c.in.nioWritable());
         if (n < 0) {
             closeClient(c); // orderly shutdown by the peer
             return;
@@ -358,7 +352,7 @@ public final class RedisServer {
      */
     private void writeToClient(Client c) throws IOException {
         while (c.out.isReadable()) {
-            int n = c.channel.write(ByteBuffer.wrap(c.out.array(), c.out.readIndex(), c.out.readableBytes()));
+            int n = c.channel.write(c.out.nioReadable());
             if (n == 0) {
                 break; // kernel send buffer is full
             }

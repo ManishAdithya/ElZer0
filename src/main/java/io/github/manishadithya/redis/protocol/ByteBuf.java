@@ -1,5 +1,6 @@
 package io.github.manishadithya.redis.protocol;
 
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 
 /**
@@ -20,8 +21,8 @@ import java.nio.charset.StandardCharsets;
  * and the network code moves {@code writeIndex} forward as bytes arrive.
  *
  * <p>Space is reclaimed lazily: consumed bytes at the front are only discarded (by shifting
- * the unread tail to index 0) when we actually need room, and the array only doubles in size
- * when compacting is not enough. That keeps copying to a minimum on the hot path.
+ * the unread tail to index 0) when we actually need room <em>and</em> the shift is cheap, and
+ * the array doubles in size otherwise. See {@link #ensureWritable} for why "cheap" matters.
  */
 public final class ByteBuf {
 
@@ -30,6 +31,8 @@ public final class ByteBuf {
     private byte[] data;
     private int readIndex;
     private int writeIndex;
+    /** NIO view over {@link #data}, reused for every socket read/write instead of wrapping each time. */
+    private ByteBuffer view;
 
     public ByteBuf(int initialCapacity) {
         this.data = new byte[Math.max(16, initialCapacity)];
@@ -93,16 +96,22 @@ public final class ByteBuf {
     }
 
     /**
-     * Guarantees room for {@code n} more bytes. First tries to reuse the space taken by
-     * already-consumed bytes (one memmove of the unread tail); only grows the array
-     * (doubling, so appends stay amortised O(1)) if that is not enough.
+     * Guarantees room for {@code n} more bytes, by either compacting (moving the unread bytes
+     * to index 0) or growing (doubling, so appends stay amortised O(1)).
+     *
+     * <p>Compaction only happens when it moves no more bytes than it frees
+     * ({@code readable <= readIndex}). Profiling found the naive rule ("compact whenever that
+     * makes room") eating a third of the event loop's CPU: a client receiving big LRANGE
+     * replies faster than its socket drained them kept a large unsent backlog in its output
+     * buffer, and every new reply shifted that whole backlog forward again. With this rule, each
+     * byte is moved at most about as many times as the buffer doubled, so the cost stays linear.
      */
     public void ensureWritable(int n) {
         if (data.length - writeIndex >= n) {
             return;
         }
         int readable = readableBytes();
-        if (readIndex > 0 && data.length - readable >= n) {
+        if (readIndex > 0 && readable <= readIndex && data.length - readable >= n) {
             System.arraycopy(data, readIndex, data, 0, readable);
         } else {
             long wanted = Math.max((long) data.length * 2, (long) readable + n);
@@ -115,6 +124,7 @@ public final class ByteBuf {
             byte[] bigger = new byte[(int) wanted];
             System.arraycopy(data, readIndex, bigger, 0, readable);
             data = bigger;
+            view = null;
         }
         readIndex = 0;
         writeIndex = readable;
@@ -128,8 +138,34 @@ public final class ByteBuf {
     public void shrinkIfIdle(int maxIdleCapacity, int newCapacity) {
         if (!isReadable() && data.length > maxIdleCapacity) {
             data = new byte[newCapacity];
+            view = null;
             clear();
         }
+    }
+
+    /**
+     * The writable region as a ByteBuffer, for {@code channel.read()}. The same ByteBuffer object
+     * is reused (only its position and limit move) until the backing array is replaced, which
+     * removes one allocation per socket read. Call {@link #advanceWriter} with the bytes read.
+     */
+    public ByteBuffer nioWritable() {
+        ByteBuffer v = view();
+        v.limit(data.length).position(writeIndex);
+        return v;
+    }
+
+    /** The readable region as a ByteBuffer, for {@code channel.write()}. Call {@link #advanceReader} after. */
+    public ByteBuffer nioReadable() {
+        ByteBuffer v = view();
+        v.limit(writeIndex).position(readIndex);
+        return v;
+    }
+
+    private ByteBuffer view() {
+        if (view == null) {
+            view = ByteBuffer.wrap(data);
+        }
+        return view;
     }
 
     public int indexOf(byte b, int from) {

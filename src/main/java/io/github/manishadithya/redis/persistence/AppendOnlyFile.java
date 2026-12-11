@@ -134,7 +134,7 @@ public final class AppendOnlyFile implements Closeable {
         try {
             FileChannel ch = channel;
             while (buf.isReadable()) {
-                int n = ch.write(ByteBuffer.wrap(buf.array(), buf.readIndex(), buf.readableBytes()));
+                int n = ch.write(buf.nioReadable());
                 buf.advanceReader(n);
                 currentSize += n;
             }
