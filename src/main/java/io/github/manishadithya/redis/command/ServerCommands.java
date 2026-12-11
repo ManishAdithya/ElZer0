@@ -3,6 +3,7 @@ package io.github.manishadithya.redis.command;
 import io.github.manishadithya.redis.RedisException;
 import io.github.manishadithya.redis.persistence.AppendOnlyFile;
 import io.github.manishadithya.redis.server.Client;
+import io.github.manishadithya.redis.server.OutputBufferLimit;
 import io.github.manishadithya.redis.server.RedisServer;
 import io.github.manishadithya.redis.server.ServerConfig;
 import io.github.manishadithya.redis.store.GlobMatcher;
@@ -56,6 +57,14 @@ final class ServerCommands {
         Map<String, String> p = new LinkedHashMap<>();
         p.put("port", String.valueOf(cfg.port()));
         p.put("bind", cfg.bind());
+        p.put("protected-mode", cfg.protectedMode() ? "yes" : "no");
+        // requirepass is deliberately not exposed: a secret shouldn't be one CONFIG GET * away.
+        p.put("maxclients", String.valueOf(cfg.maxclients()));
+        p.put("client-query-buffer-limit", String.valueOf(cfg.clientQueryBufferLimit()));
+        p.put("output-backpressure-size", String.valueOf(cfg.outputBackpressureSize()));
+        p.put("client-output-buffer-limit",
+                "normal " + cfg.outputLimit(OutputBufferLimit.ClientClass.NORMAL).configString()
+                        + " pubsub " + cfg.outputLimit(OutputBufferLimit.ClientClass.PUBSUB).configString());
         p.put("hz", String.valueOf(cfg.hz()));
         p.put("appendonly", cfg.appendOnly() ? "yes" : "no");
         p.put("appendfsync", cfg.appendFsync().configName());
@@ -87,6 +96,10 @@ final class ServerCommands {
             sb.append("# Clients\r\n")
                     .append("connected_clients:").append(s.connectedClients()).append("\r\n")
                     .append("blocked_clients:").append(s.blocking().blockedClientCount()).append("\r\n")
+                    .append("client_recent_max_input_buffer:").append(s.maxInputBuffer()).append("\r\n")
+                    .append("client_recent_max_output_buffer:").append(s.maxOutputBuffer()).append("\r\n")
+                    .append("clients_read_paused:").append(s.readPausedClients()).append("\r\n")
+                    .append("maxclients:").append(s.config().maxclients()).append("\r\n")
                     .append("pubsub_channels:").append(s.pubSub().channelCount()).append("\r\n\r\n");
         }
         if (all || section.equals("persistence")) {
@@ -104,6 +117,10 @@ final class ServerCommands {
             sb.append("# Stats\r\n")
                     .append("total_connections_received:").append(s.totalConnections()).append("\r\n")
                     .append("total_commands_processed:").append(s.totalCommands()).append("\r\n")
+                    .append("rejected_connections:").append(s.rejectedConnections()).append("\r\n")
+                    .append("client_output_buffer_limit_disconnections:").append(s.outputLimitDisconnections()).append("\r\n")
+                    .append("client_query_buffer_limit_disconnections:").append(s.queryLimitDisconnections()).append("\r\n")
+                    .append("total_read_pauses:").append(s.readPauses()).append("\r\n")
                     .append("expired_keys:").append(c.db().expiredKeys()).append("\r\n\r\n");
         }
         if (all || section.equals("keyspace")) {

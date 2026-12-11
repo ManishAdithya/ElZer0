@@ -18,6 +18,11 @@ public final class Main {
             System.exit(1);
             return;
         }
+        // A password on the command line is visible to every user via ps; the environment isn't.
+        String envPass = System.getenv("ELZER0_REQUIREPASS");
+        if (config.requirepass() == null && envPass != null) {
+            config.requirepass(envPass);
+        }
         RedisServer server = new RedisServer(config);
         // Ctrl+C / SIGTERM: stop the loop cleanly (flushes and fsyncs the AOF when enabled).
         Runtime.getRuntime().addShutdownHook(new Thread(server::stop, "shutdown"));

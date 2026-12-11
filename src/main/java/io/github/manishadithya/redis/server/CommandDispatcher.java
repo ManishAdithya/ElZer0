@@ -36,7 +36,15 @@ final class CommandDispatcher {
      */
     void processInput(Client c) {
         // A blocked client's remaining input waits in its buffer until BLPOP is served or times out.
-        while (!c.closed && !c.closeAfterReply && !c.isBlocked() && c.in.isReadable()) {
+        long backpressure = c.server.config().outputBackpressureSize();
+        while (!c.closed && !c.closeAfterReply && !c.closeAsap && !c.isBlocked() && c.in.isReadable()) {
+            if (backpressure > 0 && c.channel != null && c.out.readableBytes() >= backpressure) {
+                // The client isn't reading its replies. Running more of its pipeline would only
+                // grow this backlog, so leave the rest of the input buffered and stop reading
+                // the socket until the backlog drains (RedisServer.pauseReads / writeToClient).
+                c.server.pauseReads(c);
+                return;
+            }
             byte[][] args;
             try {
                 args = c.parser.parseCommand(c.in);
@@ -68,6 +76,11 @@ final class CommandDispatcher {
         if (!cmd.arityMatches(args.length)) {
             flagTransaction(c);
             c.addError("ERR wrong number of arguments for '" + cmd.name() + "' command");
+            return;
+        }
+        if (!c.authenticated && !cmd.has(CommandFlag.NO_AUTH)) {
+            flagTransaction(c);
+            c.addError("NOAUTH Authentication required.");
             return;
         }
         if (c.isSubscribed() && !cmd.has(CommandFlag.PUBSUB)) {

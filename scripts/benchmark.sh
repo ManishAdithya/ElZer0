@@ -8,6 +8,7 @@
 #   requests  requests per test without pipelining (default 200000); pipelined runs use 25x
 #   label     name for the result files in bench/results (default "run")
 #   JAR=path  jar to benchmark (default target/redis-clone.jar)
+#   CLONE_ARGS extra server options (default: --bind 0.0.0.0 --protected-mode no)
 # Requires: Docker, and the jar (mvn package).
 set -euo pipefail
 
@@ -22,6 +23,10 @@ NET=redisclone-bench
 OUT=bench/results
 JAVA_OPTS=${JAVA_OPTS:-"-Xms1g -Xmx1g"}
 JAR=${JAR:-target/redis-clone.jar}
+# The benchmark connects from another container, so the clone must listen on all interfaces and
+# accept non-loopback clients. Safe here: the bench network is private to this Docker host.
+# (Jars built before protected mode existed don't know the flag: run them with CLONE_ARGS="".)
+CLONE_ARGS=${CLONE_ARGS---bind 0.0.0.0 --protected-mode no}
 PIPELINE_MULT=25
 
 cd "$(dirname "$0")/.."
@@ -36,12 +41,12 @@ docker network create "$NET" >/dev/null 2>&1 || true
 echo "Starting real Redis ($REDIS_IMAGE) and redis-clone ($JAVA_IMAGE)..."
 docker run -d --name bench-redis --network "$NET" "$REDIS_IMAGE" redis-server --save '' --appendonly no >/dev/null
 docker create --name bench-clone --network "$NET" "$JAVA_IMAGE" \
-    sh -c "java $JAVA_OPTS -jar /app/redis-clone.jar --port 6379" >/dev/null
+    sh -c "java $JAVA_OPTS -jar /app/redis-clone.jar --port 6379 $CLONE_ARGS" >/dev/null
 docker cp "$JAR" bench-clone:/app/redis-clone.jar >/dev/null 2>&1 || {
     # older docker cp can't create the parent directory: fall back to the root
     docker rm -f bench-clone >/dev/null
     docker create --name bench-clone --network "$NET" "$JAVA_IMAGE" \
-        sh -c "java $JAVA_OPTS -jar /redis-clone.jar --port 6379" >/dev/null
+        sh -c "java $JAVA_OPTS -jar /redis-clone.jar --port 6379 $CLONE_ARGS" >/dev/null
     docker cp "$JAR" bench-clone:/redis-clone.jar >/dev/null
 }
 docker start bench-clone >/dev/null

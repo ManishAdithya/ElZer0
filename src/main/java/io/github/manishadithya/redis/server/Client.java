@@ -43,6 +43,17 @@ public final class Client {
     boolean closed;
     String addressString = "internal";
 
+    /** False until AUTH succeeds, when the server has a password. */
+    boolean authenticated;
+
+    // ---- memory safety (see RedisServer.checkOutputLimit and CommandDispatcher.processInput)
+    /** OP_READ is switched off because this client isn't reading its replies (backpressure). */
+    boolean readPaused;
+    /** Over an output limit: replies are discarded and the connection closes before the next write. */
+    boolean closeAsap;
+    /** When the reply backlog first reached the soft limit, 0 while below it. */
+    long softLimitSince;
+
     /**
      * What to write to the AOF for the command being executed. The dispatcher sets it to the
      * original arguments before each write command; the command may replace it (e.g. EXPIRE
@@ -73,6 +84,8 @@ public final class Client {
         this.id = id;
         this.channel = channel;
         this.server = server;
+        // The internal AOF-replay client (no socket) is trusted.
+        this.authenticated = channel == null || server.config().requirepass() == null;
     }
 
     public long id() {
@@ -114,6 +127,19 @@ public final class Client {
         return Collections.unmodifiableSet(patterns);
     }
 
+    public boolean isAuthenticated() {
+        return authenticated;
+    }
+
+    public void setAuthenticated(boolean authenticated) {
+        this.authenticated = authenticated;
+    }
+
+    OutputBufferLimit outputLimit() {
+        return server.config().outputLimit(isSubscribed()
+                ? OutputBufferLimit.ClientClass.PUBSUB : OutputBufferLimit.ClientClass.NORMAL);
+    }
+
     public boolean isBlocked() {
         return blockedKeys != null;
     }
@@ -150,10 +176,34 @@ public final class Client {
 
     // ------------------------------------------------------------------ reply helpers
 
+    /**
+     * Every reply goes through here. Before appending, it checks the unsent backlog against the
+     * output-buffer limits. In the common case that is one comparison; the clock is only read
+     * once the backlog is already past the lower limit.
+     *
+     * <p>A client over its limit is not closed on the spot: we may be in the middle of another
+     * client's command (PUBLISH writing to every subscriber). It's flagged, its backlog dropped,
+     * and the event loop closes it before the next write. Until then its replies go nowhere,
+     * reusing the emptied buffer so memory can't grow again.
+     */
     private ByteBuf reply() {
-        if (!pendingWrite && server != null && channel != null) {
+        if (channel == null) {
+            return out;
+        }
+        if (closeAsap) {
+            out.clear();
+            return out;
+        }
+        if (!pendingWrite) {
             pendingWrite = true;
             server.addPendingWrite(this);
+        }
+        OutputBufferLimit limit = outputLimit();
+        if (out.readableBytes() >= limit.firstThreshold()) {
+            server.checkOutputLimit(this, limit);
+            if (closeAsap) {
+                out.clear();
+            }
         }
         return out;
     }

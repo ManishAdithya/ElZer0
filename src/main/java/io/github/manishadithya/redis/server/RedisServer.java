@@ -6,13 +6,16 @@ import io.github.manishadithya.redis.persistence.AppendOnlyFile;
 import io.github.manishadithya.redis.store.Database;
 
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.StandardSocketOptions;
+import java.nio.ByteBuffer;
 import java.nio.channels.ClosedSelectorException;
 import java.nio.channels.SelectionKey;
 import java.nio.channels.Selector;
 import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.concurrent.CountDownLatch;
 
@@ -46,6 +49,18 @@ public final class RedisServer {
     private final BlockingManager blocking = new BlockingManager(this);
     private final ArrayList<Client> pendingWrites = new ArrayList<>();
     private final ArrayList<Client> clients = new ArrayList<>();
+    /** Clients over an output-buffer limit, closed at the start of the next beforeSleep. */
+    private ArrayList<Client> closeAsapClients = new ArrayList<>();
+    /** Clients whose reads were just resumed and may still hold buffered commands to run. */
+    private ArrayList<Client> resumedClients = new ArrayList<>();
+
+    private static final byte[] MAX_CLIENTS_ERROR =
+            "-ERR max number of clients reached\r\n".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] PROTECTED_MODE_ERROR = ("-DENIED ElZer0 is running in protected mode because "
+            + "protected mode is enabled and no password is set. In this mode connections are only accepted "
+            + "from the loopback interface. To connect from other machines, set a password with "
+            + "--requirepass <password>, or, only if this host is not reachable from untrusted networks, "
+            + "disable protected mode with --protected-mode no.\r\n").getBytes(StandardCharsets.US_ASCII);
 
     private Selector selector;
     private ServerSocketChannel serverChannel;
@@ -60,6 +75,10 @@ public final class RedisServer {
     private final long startTime = System.currentTimeMillis();
     private long totalCommands;
     private long totalConnections;
+    private long rejectedConnections;
+    private long outputLimitDisconnections;
+    private long queryLimitDisconnections;
+    private long readPauses;
 
     public RedisServer(ServerConfig config) {
         this.config = config;
@@ -88,6 +107,43 @@ public final class RedisServer {
         loopThread = new Thread(this::eventLoop, "event-loop");
         loopThread.start();
         Log.info("Ready to accept connections tcp on %s:%d", config.bind(), boundPort);
+        warnAboutExposure();
+    }
+
+    /** Deployment safeguards: say loudly when the configuration exposes data to the network. */
+    private void warnAboutExposure() {
+        boolean loopbackOnly;
+        try {
+            loopbackOnly = InetAddress.getByName(config.bind()).isLoopbackAddress();
+        } catch (IOException e) {
+            loopbackOnly = false;
+        }
+        if (config.requirepass() == null && !loopbackOnly) {
+            if (config.protectedMode()) {
+                Log.warn("WARNING: listening on %s with no password. Protected mode will refuse every client "
+                        + "that is not on loopback; set --requirepass to allow remote clients.", config.bind());
+            } else {
+                Log.warn("WARNING: listening on %s with no password and protected mode off. Anyone who can "
+                        + "reach this port can read, change and delete all data.", config.bind());
+            }
+        }
+        if (config.requirepass() != null && config.requirepass().length() < 16) {
+            Log.warn("WARNING: requirepass is shorter than 16 characters. AUTH is not rate limited, so use a "
+                    + "long random password.");
+        }
+        if (config.requirepass() != null && !loopbackOnly) {
+            Log.warn("Note: RESP is plain text. AUTH stops strangers, not eavesdroppers: use a private network "
+                    + "or a TLS tunnel for remote clients.");
+        }
+    }
+
+    /**
+     * Protected mode (as in Redis): with no password set, only loopback clients may connect,
+     * so a server accidentally bound to a public interface does not hand its data to anyone.
+     */
+    static boolean deniedByProtectedMode(ServerConfig config, InetAddress remote) {
+        return config.protectedMode() && config.requirepass() == null
+                && remote != null && !remote.isLoopbackAddress();
     }
 
     /** Stops the loop and waits for it to finish shutting down. Safe to call from any thread, more than once. */
@@ -142,6 +198,50 @@ public final class RedisServer {
 
     public long totalConnections() {
         return totalConnections;
+    }
+
+    public long rejectedConnections() {
+        return rejectedConnections;
+    }
+
+    public long outputLimitDisconnections() {
+        return outputLimitDisconnections;
+    }
+
+    public long queryLimitDisconnections() {
+        return queryLimitDisconnections;
+    }
+
+    public long readPauses() {
+        return readPauses;
+    }
+
+    /** Largest unsent reply backlog of any client right now (INFO clients). */
+    public long maxOutputBuffer() {
+        long max = 0;
+        for (Client c : clients) {
+            max = Math.max(max, c.out.readableBytes());
+        }
+        return max;
+    }
+
+    /** Largest unprocessed input of any client right now (INFO clients). */
+    public long maxInputBuffer() {
+        long max = 0;
+        for (Client c : clients) {
+            max = Math.max(max, c.in.readableBytes());
+        }
+        return max;
+    }
+
+    public int readPausedClients() {
+        int n = 0;
+        for (Client c : clients) {
+            if (c.readPaused) {
+                n++;
+            }
+        }
+        return n;
     }
 
     public long uptimeMillis() {
@@ -210,7 +310,12 @@ public final class RedisServer {
                 long timeout = Math.max(1, wakeAt - System.currentTimeMillis());
                 // The Consumer form of select() hands ready keys over directly, without filling and
                 // iterating the selected-key HashSet (one less iterator allocation per iteration).
-                selector.select(this::handleKey, timeout);
+                if (resumedClients.isEmpty()) {
+                    selector.select(this::handleKey, timeout);
+                } else {
+                    // Resumed clients have buffered commands to run: poll the sockets, don't sleep.
+                    selector.selectNow(this::handleKey);
+                }
                 long now = System.currentTimeMillis();
                 blocking.expireTimeouts(now);
                 if (now >= nextCron) {
@@ -265,6 +370,21 @@ public final class RedisServer {
                 Log.warn("Accept failed: %s", e.getMessage());
                 return;
             }
+            InetAddress remote;
+            try {
+                remote = ((InetSocketAddress) ch.getRemoteAddress()).getAddress();
+            } catch (IOException e) {
+                closeQuietly(ch);
+                continue;
+            }
+            if (clients.size() >= config.maxclients()) {
+                rejectConnection(ch, MAX_CLIENTS_ERROR);
+                continue;
+            }
+            if (deniedByProtectedMode(config, remote)) {
+                rejectConnection(ch, PROTECTED_MODE_ERROR);
+                continue;
+            }
             Client c = new Client(nextClientId++, ch, this);
             try {
                 c.addressString = String.valueOf(ch.getRemoteAddress());
@@ -276,6 +396,17 @@ public final class RedisServer {
             clients.add(c);
             totalConnections++;
         }
+    }
+
+    /** Best-effort error line to a connection we refuse, then close. Never blocks the loop. */
+    private void rejectConnection(SocketChannel ch, byte[] error) {
+        rejectedConnections++;
+        try {
+            ch.write(ByteBuffer.wrap(error));
+        } catch (IOException ignored) {
+            // the client gets a reset instead of the message
+        }
+        closeQuietly(ch);
     }
 
     /**
@@ -299,6 +430,67 @@ public final class RedisServer {
         }
         c.in.advanceWriter(n);
         dispatcher.processInput(c);
+        // Whatever is left is a partial command, or input queued behind a blocked or paused
+        // client. Cap it: otherwise one connection could stream gigabytes into our memory
+        // (a giant fake bulk length, or pipelining forever behind a BLPOP).
+        if (!c.closed && c.in.readableBytes() > config.clientQueryBufferLimit()) {
+            queryLimitDisconnections++;
+            Log.warn("Closing client that reached max query buffer length: %s (qbuf=%d)", c, c.in.readableBytes());
+            closeClient(c);
+        }
+    }
+
+    /**
+     * Backpressure: the client is sending commands faster than it reads the replies. Stop
+     * reading from its socket. Its requests then pile up in the kernel, the TCP window closes,
+     * and the client's own writes block: the slow side is slowed down instead of our memory
+     * absorbing the difference. Commands already buffered stay put until the backlog drains
+     * (see writeToClient).
+     */
+    void pauseReads(Client c) {
+        if (c.readPaused || c.closed || c.selectionKey == null) {
+            return;
+        }
+        c.readPaused = true;
+        readPauses++;
+        SelectionKey key = c.selectionKey;
+        key.interestOps(key.interestOps() & ~SelectionKey.OP_READ);
+    }
+
+    private void resumeReads(Client c) {
+        c.readPaused = false;
+        SelectionKey key = c.selectionKey;
+        key.interestOps(key.interestOps() | SelectionKey.OP_READ);
+        if (c.in.isReadable()) {
+            resumedClients.add(c);
+        }
+    }
+
+    /**
+     * Called from the reply path when a client's backlog is past the lower of its limits.
+     * Applies Redis's rules: at the hard limit, disconnect now; at the soft limit, start a
+     * timer and disconnect if the backlog is still that big {@code softSeconds} later.
+     */
+    void checkOutputLimit(Client c, OutputBufferLimit limit) {
+        long used = c.out.readableBytes();
+        boolean hard = limit.hard() > 0 && used >= limit.hard();
+        boolean soft = false;
+        if (limit.soft() > 0 && used >= limit.soft()) {
+            long now = System.currentTimeMillis();
+            if (c.softLimitSince == 0) {
+                c.softLimitSince = now;
+            }
+            soft = now - c.softLimitSince >= limit.softSeconds() * 1000L;
+        } else {
+            c.softLimitSince = 0;
+        }
+        if (hard || soft) {
+            outputLimitDisconnections++;
+            Log.warn("Client %s scheduled to be closed for overcoming of output buffer limits (%s limit, %d bytes)",
+                    c, hard ? "hard" : "soft", used);
+            c.closeAsap = true;
+            closeAsapClients.add(c);
+        }
     }
 
     void addPendingWrite(Client c) {
@@ -311,6 +503,16 @@ public final class RedisServer {
      * without ever registering interest in OP_WRITE (that would cost an extra select round-trip).
      */
     private void beforeSleep() {
+        // Clients whose backlog drained: run the commands that waited in their query buffer.
+        if (!resumedClients.isEmpty()) {
+            ArrayList<Client> resumed = resumedClients;
+            resumedClients = new ArrayList<>();
+            for (Client c : resumed) {
+                if (!c.closed) {
+                    dispatcher.processInput(c);
+                }
+            }
+        }
         // Clients that were just unblocked may have more commands pipelined behind their BLPOP.
         // Running them can unblock others in turn, so drain until nothing is left.
         Client unblocked;
@@ -323,6 +525,13 @@ public final class RedisServer {
         // be lost because it was only in our memory. (With appendfsync always this fsyncs here.)
         if (aof != null) {
             aof.flush();
+        }
+        if (!closeAsapClients.isEmpty()) {
+            ArrayList<Client> doomed = closeAsapClients;
+            closeAsapClients = new ArrayList<>();
+            for (Client c : doomed) {
+                closeClient(c);
+            }
         }
         if (pendingWrites.isEmpty()) {
             return;
@@ -357,6 +566,16 @@ public final class RedisServer {
                 break; // kernel send buffer is full
             }
             c.out.advanceReader(n);
+        }
+        long left = c.out.readableBytes();
+        OutputBufferLimit limit = c.outputLimit();
+        if (left < limit.soft()) {
+            c.softLimitSince = 0; // the client caught up: the soft-limit clock starts over
+        }
+        if (c.readPaused && left <= config.outputBackpressureSize() / 2) {
+            // Hysteresis: resume at half the threshold, not just below it, so a client hovering
+            // around the limit doesn't flip OP_READ on and off for every reply.
+            resumeReads(c);
         }
         SelectionKey key = c.selectionKey;
         if (c.out.isReadable()) {

@@ -6,5 +6,7 @@ public enum CommandFlag {
     /** Allowed while the connection is in pub/sub (subscribed) mode. */
     PUBSUB,
     /** MULTI / EXEC / DISCARD: executed immediately even inside a transaction, never queued. */
-    TX_CONTROL
+    TX_CONTROL,
+    /** Allowed before AUTH when the server has a password (AUTH itself, QUIT). */
+    NO_AUTH
 }

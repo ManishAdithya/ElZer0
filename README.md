@@ -101,7 +101,7 @@ while running:
 
 | Group | Commands |
 |---|---|
-| Connection | `PING`, `ECHO`, `QUIT`, `SELECT 0`, `COMMAND` (returns an empty array so `redis-cli` is happy) |
+| Connection | `PING`, `ECHO`, `QUIT`, `AUTH` (`password` or `default password`), `SELECT 0`, `COMMAND` (returns an empty array so `redis-cli` is happy) |
 | Strings | `SET` (`EX`, `PX`, `EXAT`, `PXAT`, `NX`, `XX`, `GET`, `KEEPTTL`), `GET`, `MGET`, `MSET`, `INCR`, `DECR`, `INCRBY`, `DECRBY`, `STRLEN` |
 | Keys | `DEL`, `EXISTS`, `KEYS` (glob patterns), `TYPE`, `DBSIZE`, `FLUSHALL` |
 | Expiry | `EXPIRE`, `PEXPIRE`, `EXPIREAT`, `PEXPIREAT` (with `NX`/`XX`/`GT`/`LT`), `TTL`, `PTTL`, `PERSIST` |
@@ -112,7 +112,7 @@ while running:
 | Transactions | `MULTI`, `EXEC`, `DISCARD` |
 | Server | `BGREWRITEAOF`, `CONFIG GET`, `INFO` |
 
-Errors match Redis's text exactly, e.g. `WRONGTYPE Operation against a key holding the wrong kind of value`, `ERR unknown command 'FOO', with args beginning with: ...`, `ERR wrong number of arguments for 'get' command`, `EXECABORT Transaction discarded because of previous errors.`
+Errors match Redis's text exactly, e.g. `WRONGTYPE Operation against a key holding the wrong kind of value`, `NOAUTH Authentication required.`, `ERR unknown command 'FOO', with args beginning with: ...`, `ERR wrong number of arguments for 'get' command`, `EXECABORT Transaction discarded because of previous errors.`
 
 ## Design decisions and trade-offs
 
@@ -180,6 +180,26 @@ The event-loop thread can never actually block: if it waited for a list to fill,
 4. Timeouts live in a `TreeSet` ordered by deadline. `select()` never sleeps past the earliest one, so timeouts fire on time with no scanning.
 5. Inside `MULTI`/`EXEC`, `BLPOP` on an empty list returns nil immediately (as in Redis), because blocking there would stall the transaction forever.
 
+### Memory safety: backpressure and buffer limits
+
+Every client has a growable input buffer and output buffer. Without limits, one misbehaving connection could make the server allocate until the JVM dies. Three mechanisms prevent that:
+
+- **Backpressure (reads pause).** If a client pipelines commands faster than it reads the replies, its unsent replies pile up. Once its backlog reaches `--output-backpressure-size` (1 MB by default), the dispatcher stops executing that client's buffered commands and removes `OP_READ` from its selection key. Its requests then wait in the kernel, the TCP window closes, and the client's own `write()` calls block. The slow side gets slowed down instead of our heap absorbing the difference. When the backlog drains to half the threshold (hysteresis, so `OP_READ` doesn't toggle on every reply), reads resume and the buffered commands run. Nothing is dropped. Real Redis doesn't do this: it relies only on the limits below.
+- **Output-buffer limits (`client-output-buffer-limit`).** Backpressure can't help when the output isn't caused by the client's own requests: a pub/sub subscriber that stopped reading while others `PUBLISH` to it, or one huge `LRANGE`. These use Redis's rules, per client class: a **hard** limit disconnects as soon as the backlog reaches it; a **soft** limit disconnects if the backlog stays at or above it for N seconds in a row (a burst is tolerated, a persistently slow client isn't). Defaults: `normal 256mb 64mb 60`, `pubsub 32mb 8mb 60` (Redis's pub/sub default). The check sits on the reply path and costs one comparison per reply until the backlog is large. An offending client isn't closed in the middle of someone else's `PUBLISH`: it's flagged, its backlog dropped, and the loop closes it before the next write.
+- **Query-buffer limit (`client-query-buffer-limit`, 1 GB like Redis).** This caps unprocessed input: a partial command with a huge declared bulk length, or input queued behind a blocked or paused client. The parser's own limits (512 MB bulk, 1M arguments, 64 KB inline) bound a single command; this bounds the whole buffer.
+
+Plus **`maxclients`** (10,000): extra connections get `-ERR max number of clients reached` and are closed. `INFO` reports `client_recent_max_output_buffer`, `clients_read_paused`, `total_read_pauses`, `client_output_buffer_limit_disconnections`, `client_query_buffer_limit_disconnections` and `rejected_connections`.
+
+Not covered yet: a global `maxmemory` with eviction for the dataset itself (see "What I'd add next").
+
+### Security defaults
+
+- **Loopback by default.** The server binds `127.0.0.1`, so a fresh start isn't reachable from other machines. Exposing it takes an explicit `--bind 0.0.0.0` (or a specific interface).
+- **Protected mode** (on by default, as in Redis): if no password is set, connections from non-loopback addresses get a `-DENIED ...` explanation and are closed, even when bound to all interfaces.
+- **`AUTH`.** With `--requirepass` (or the `ELZER0_REQUIREPASS` environment variable, which unlike a command-line argument isn't visible in `ps`), every command except `AUTH` and `QUIT` returns `NOAUTH Authentication required.` until the client authenticates. Both the Redis 5 form (`AUTH password`) and the Redis 6 form (`AUTH default password`) work. The comparison hashes both sides with SHA-256 and compares the digests in constant time, so timing reveals neither matching prefixes nor the password's length. `CONFIG GET` never returns the password.
+- **Startup warnings** when the configuration is risky: listening on a non-loopback address without a password, protected mode turned off, a password shorter than 16 characters (there is no rate limiting on `AUTH`), and a reminder that RESP is plain text.
+- **Not provided:** TLS and per-user ACLs. To reach it remotely, use a private network, an SSH tunnel or a TLS proxy (e.g. stunnel) in front.
+
 ### Other decisions
 
 - **Binary safety:** keys and members are `ByteString` (a `byte[]` with content-based `equals`/`hashCode` and a cached hash), not `String`, so arbitrary bytes round-trip unchanged.
@@ -200,7 +220,15 @@ Options (Redis-style names):
 
 ```text
 --port <n>                          TCP port, 0 = pick a free port (default 6379)
---bind <addr>                       address to listen on (default 0.0.0.0)
+--bind <addr>                       address to listen on (default 127.0.0.1)
+--protected-mode yes|no             without a password, refuse non-loopback clients (default yes)
+--requirepass <password>            require AUTH; or set ELZER0_REQUIREPASS instead
+--maxclients <n>                    maximum simultaneous connections (default 10000)
+--client-query-buffer-limit <size>  max unprocessed input per client (default 1gb)
+--output-backpressure-size <size>   pause reading a client whose unsent replies reach this, 0 = off (default 1mb)
+--client-output-buffer-limit "<normal|pubsub> <hard> <soft> <seconds>"
+                                    disconnect slow consumers (defaults: normal 256mb 64mb 60,
+                                    pubsub 32mb 8mb 60); may be given once per class
 --appendonly yes|no                 enable AOF persistence (default no)
 --appendfsync always|everysec|no    fsync policy (default everysec)
 --appendfilename <name>             AOF file name (default appendonly.aof)
@@ -216,6 +244,13 @@ Example with persistence:
 java -jar target/redis-clone.jar --port 6380 --appendonly yes --appendfsync always --dir data
 ```
 
+Example reachable from other machines (password from the environment, so it's not on the command line):
+
+```powershell
+$env:ELZER0_REQUIREPASS = "<a long random password>"
+java -jar target/redis-clone.jar --bind 0.0.0.0
+```
+
 > **Windows note:** on some Windows machines the JDK can't create the internal AF_UNIX socket that `Selector.open()` uses in `%TEMP%`, and startup fails with `Unable to establish loopback connection`. Point it at another folder:
 > `java -Djdk.net.unixdomain.tmpdir=. -jar target/redis-clone.jar`. The Maven build already does this for the tests.
 
@@ -227,7 +262,7 @@ You don't need Redis installed. Run the official image's CLI and point it at you
 docker run -it --rm redis redis-cli -h host.docker.internal
 ```
 
-(Add `-p 6380` if you started the server on another port.) On Linux, add `--add-host=host.docker.internal:host-gateway` to the `docker run` command.
+(Add `-p 6380` if you started the server on another port, and `-a <password>` if you set one.) Docker Desktop delivers `host.docker.internal` traffic to the host's loopback interface, so this works with the default `127.0.0.1` bind. On Linux, use the host's network instead: `docker run -it --rm --network host redis redis-cli`.
 
 Try pub/sub with two terminals:
 
@@ -249,10 +284,10 @@ BLPOP jobs 0                        RPUSH jobs job-1
 mvn verify
 ```
 
-runs **126 tests**:
+runs **141 tests**:
 
-- **Unit tests** (`*Test`, Surefire): the RESP parser fed byte by byte, split at every possible offset, pipelined, inline, binary and malformed input; the encoder for every type; `ByteBuf`; the store and both expiry mechanisms with a fake clock; glob matching; the AOF loader with truncation at every byte of the last command; the command lookup table.
-- **Integration tests** (`*IT`, Failsafe): a real server on a random port, driven by **Jedis** and raw sockets. They cover every command family, exact `WRONGTYPE` and error texts, pub/sub wire format, `BLPOP` ordering, timeouts and pipelining, transaction isolation under concurrent clients, and **persistence: write, stop, restart, check** for all three fsync policies, a truncated AOF, and `BGREWRITEAOF` with concurrent writes.
+- **Unit tests** (`*Test`, Surefire): the RESP parser fed byte by byte, split at every possible offset, pipelined, inline, binary and malformed input; the encoder for every type; `ByteBuf`; the store and both expiry mechanisms with a fake clock; glob matching; the AOF loader with truncation at every byte of the last command; the command lookup table; config parsing and the protected-mode rule.
+- **Integration tests** (`*IT`, Failsafe): a real server on a random port, driven by **Jedis** and raw sockets. They cover every command family, exact `WRONGTYPE` and error texts, pub/sub wire format, `BLPOP` ordering, timeouts and pipelining, transaction isolation under concurrent clients, and **persistence: write, stop, restart, check** for all three fsync policies, a truncated AOF, and `BGREWRITEAOF` with concurrent writes. **Limits and security:** a slow consumer that pipelines 32 MB worth of `LRANGE` without reading gets its reads paused with its backlog held near 1 MB, other clients stay responsive, and every reply still arrives intact once it reads; a stuck subscriber is dropped by the hard limit, and by the soft limit only after the grace period; a never-ending request hits the query-buffer limit; `maxclients`; and `AUTH`/`NOAUTH`/`WRONGPASS` exactly as Redis replies.
 
 CI runs `mvn verify` on every push (`.github/workflows/ci.yml`).
 
@@ -320,6 +355,7 @@ The remaining allocations are inherent to the design: the argument arrays themse
 - **Replication:** a replica connects, receives a snapshot followed by the stream of write commands (the same stream the AOF already gets via `propagate()`), with offsets so a reconnecting replica can resume instead of doing a full resync.
 - **RDB snapshots:** a compact binary point-in-time dump for fast restarts and backups, built on the same snapshot mechanism as the AOF rewrite.
 - **Cluster mode:** 16384 hash slots split across nodes, `MOVED`/`ASK` redirects, and gossip for failure detection.
-- **Memory efficiency:** compact encodings for small collections (like Redis's listpack and intset), `maxmemory` with LRU/LFU eviction, and output-buffer limits for slow pub/sub subscribers.
+- **Memory efficiency:** compact encodings for small collections (like Redis's listpack and intset), and `maxmemory` with LRU/LFU eviction so the dataset itself is bounded, not just client buffers.
+- **Security:** TLS, ACL users with per-command permissions, and rate limiting for failed `AUTH` attempts.
 - **More commands:** sorted sets (skip list + hash map), `WATCH` for optimistic locking, `SCAN` (cursor-based iteration that doesn't block like `KEYS`), and RESP3.
 - **Multi-threaded I/O:** like Redis 6, parse and write on I/O threads while still executing commands on one thread.

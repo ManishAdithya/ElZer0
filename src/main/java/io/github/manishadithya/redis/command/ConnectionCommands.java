@@ -2,9 +2,14 @@ package io.github.manishadithya.redis.command;
 
 import io.github.manishadithya.redis.RedisException;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+
+import static io.github.manishadithya.redis.command.CommandFlag.NO_AUTH;
 import static io.github.manishadithya.redis.command.CommandFlag.PUBSUB;
 
-/** PING, ECHO, COMMAND, QUIT, SELECT. */
+/** PING, ECHO, COMMAND, QUIT, SELECT, AUTH. */
 final class ConnectionCommands {
 
     private ConnectionCommands() {
@@ -35,7 +40,9 @@ final class ConnectionCommands {
         r.register("quit", -1, (c, a) -> {
             c.addOk();
             c.closeAfterReply();
-        }, PUBSUB);
+        }, PUBSUB, NO_AUTH);
+
+        r.register("auth", -2, ConnectionCommands::auth, NO_AUTH);
 
         // Only database 0 exists, but clients (and redis-cli -n 0) may still send SELECT 0.
         r.register("select", 2, (c, a) -> {
@@ -45,5 +52,49 @@ final class ConnectionCommands {
             }
             c.addOk();
         });
+    }
+
+    private static final byte[] DEFAULT_USER = "default".getBytes(StandardCharsets.US_ASCII);
+    private static final String WRONGPASS = "WRONGPASS invalid username-password pair or user is disabled.";
+
+    /**
+     * AUTH password, or AUTH default password (the Redis 6 form, with the only user there is).
+     * Same replies as Redis. A failed attempt leaves the connection's state as it was.
+     */
+    private static void auth(io.github.manishadithya.redis.server.Client c, byte[][] a) {
+        if (a.length > 3) {
+            throw RedisException.syntax();
+        }
+        byte[] user = a.length == 3 ? a[1] : null;
+        byte[] given = a[a.length - 1];
+        String required = c.server().config().requirepass();
+        if (required == null) {
+            if (user == null) {
+                throw new RedisException("ERR AUTH <password> called without any password configured for the "
+                        + "default user. Are you sure your configuration is correct?");
+            }
+            if (!java.util.Arrays.equals(user, DEFAULT_USER)) {
+                throw new RedisException(WRONGPASS);
+            }
+            c.addOk();
+            return;
+        }
+        boolean userOk = user == null || java.util.Arrays.equals(user, DEFAULT_USER);
+        // Compare fixed-length digests in constant time, so response timing reveals neither how
+        // many leading bytes matched nor the password's length.
+        boolean passOk = MessageDigest.isEqual(sha256(given), sha256(required.getBytes(StandardCharsets.UTF_8)));
+        if (!(userOk & passOk)) {
+            throw new RedisException(WRONGPASS);
+        }
+        c.setAuthenticated(true);
+        c.addOk();
+    }
+
+    private static byte[] sha256(byte[] data) {
+        try {
+            return MessageDigest.getInstance("SHA-256").digest(data);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 is required by every JDK", e);
+        }
     }
 }
