@@ -295,6 +295,12 @@ const COMMANDS = {
   ping: [-1, (db, a) => { if (a.length > 2) throw new RespError("ERR wrong number of arguments for 'ping' command"); return a.length === 2 ? R.bulk(a[1]) : R.simple('PONG'); }],
   echo: [2, (db, a) => R.bulk(a[1])],
   command: [-1, () => R.arr([])],
+  auth: [-2, (db, a) => { // this demo has no password, like a fresh server on loopback
+    if (a.length > 3) throw new RespError(SYNTAX);
+    if (a.length === 2) throw new RespError('ERR AUTH <password> called without any password configured for the default user. Are you sure your configuration is correct?');
+    if (a[1] !== 'default') throw new RespError('WRONGPASS invalid username-password pair or user is disabled.');
+    return R.ok;
+  }],
   set: [-3, (db, a) => {
     let nx = false, xx = false, ms = null;
     for (let i = 3; i < a.length; i++) {

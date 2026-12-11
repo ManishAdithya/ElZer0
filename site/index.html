@@ -66,7 +66,7 @@
 
       <dl class="spec" aria-label="Key figures">
         <div class="spec__cell"><dt>Peak pipelined</dt><dd><span data-count="1816860" data-format="compact">0</span><small>req/s</small></dd></div>
-        <div class="spec__cell"><dt>Tests</dt><dd><span data-count="126">0</span><small>unit + IT</small></dd></div>
+        <div class="spec__cell"><dt>Tests</dt><dd><span data-count="141">0</span><small>unit + IT</small></dd></div>
         <div class="spec__cell"><dt>Commands</dt><dd><span data-count="57">0</span><small>RESP2</small></dd></div>
         <div class="spec__cell"><dt>Threads on the hot path</dt><dd><span data-count="1">0</span><small>always</small></dd></div>
       </dl>
@@ -254,7 +254,7 @@
         <h2 class="sec__title" data-resp-decode>Five packages. No magic.</h2>
       </header>
       <div class="anatomy">
-        <article class="part"><p class="part__pkg mono">server/</p><h3>The loop</h3><p>One <code>Selector</code>. Reads 16 KB at a time into per-client buffers, flushes the AOF, then every reply, once per iteration.</p><p class="part__file mono">RedisServer · Client · BlockingManager · PubSub</p></article>
+        <article class="part"><p class="part__pkg mono">server/</p><h3>The loop</h3><p>One <code>Selector</code>. Reads 16 KB at a time, flushes the AOF, then every reply. Stops reading clients that don't read their replies; drops ones past their buffer limits.</p><p class="part__file mono">RedisServer · Client · BlockingManager · PubSub</p></article>
         <article class="part"><p class="part__pkg mono">protocol/</p><h3>The wire</h3><p>A resumable RESP2 state machine. Inline commands, pipelining, binary-safe, hard limits on every length.</p><p class="part__file mono">RespParser · RespWriter · ByteBuf</p></article>
         <article class="part"><p class="part__pkg mono">command/</p><h3>The verbs</h3><p>A <code>Command</code> interface, an allocation-free case-insensitive registry, Redis's exact error strings.</p><p class="part__file mono">Strings · Keys · Lists · Hashes · Sets · Tx</p></article>
         <article class="part"><p class="part__pkg mono">store/</p><h3>The memory</h3><p>Binary-safe <code>ByteString</code> keys, an expire table with O(1) random sampling, and immutable values.</p><p class="part__file mono">Database · ExpireTable · GlobMatcher</p></article>
