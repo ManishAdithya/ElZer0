@@ -2,6 +2,9 @@
 // CSS scroll-driven animations. Every interactive section is a small, honest model of
 // what the Java server actually does.
 
+import { BENCH } from './bench-data.js';
+import { COMMANDS as REFERENCE, GROUP_FILES } from './commands.js';
+
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const root = document.documentElement;
@@ -118,22 +121,24 @@ function runCounter(el) {
    ===================================================================== */
 {
   const el = $('#ticker');
+  // Line formats copied from the Java server's Log.info / Log.warn calls; numbers are examples.
   const lines = [
-    '* Ready to accept connections tcp on 0.0.0.0:6379',
-    '* DB loaded from append only file: 0.004 seconds',
-    '- Accepted 172.18.0.4:51234',
-    '* Background append only file rewriting started',
-    '* Background AOF rewrite terminated with success',
-    '# active expire: 20 keys sampled, 6 expired, sampling again',
-    '* AOF fsync policy: everysec (background thread)',
-    '- 1 client unblocked: BLPOP jobs served by RPUSH',
-    '- Client closed connection id=7',
+    '* Ready to accept connections tcp on 127.0.0.1:6379',
+    '* DB loaded from append only file: 1204 commands, 311 keys in 0.004 seconds',
+    '* Background append only file rewriting started (311 keys)',
+    '* Background AOF rewrite finished successfully in 12 ms, new size 18342 bytes',
+    '* Starting automatic rewriting of AOF on 100% growth',
+    '# Client client#7@/172.18.0.4:51234 scheduled to be closed for overcoming of output buffer limits (hard limit, 33554432 bytes)',
+    '# Closing client that reached max query buffer length: client#9@/127.0.0.1:50412 (qbuf=1073741840)',
+    '# !!! Warning: short read while loading the AOF file appendonly.aof !!!',
+    '# AOF loaded anyway: dropping the last 15 bytes (incomplete command at offset 18327)',
+    '* Shutting down',
   ];
   const stamp = () => {
     const d = new Date();
     const m = d.toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
     const t = d.toTimeString().slice(0, 8) + '.' + String(d.getMilliseconds()).padStart(3, '0');
-    return `1:M ${m} ${t} `;
+    return `4120:M ${m} ${t} `;
   };
   let li = 0;
   const loop = async () => {
@@ -175,7 +180,7 @@ function runCounter(el) {
    ===================================================================== */
 {
   const btn = $('#xray');
-  const SEL = '.hero__title, .sec__title, .run__title, .sec__kicker, .hero__lede, .eyebrow, .part h3, .part > p:not(.part__pkg):not(.part__file), .note';
+  const SEL = '.hero__title, .sec__title, .run__title, .sec__kicker, .hero__lede, .eyebrow, .part h3, .part > p:not(.part__pkg):not(.part__file), .trade h3, .note';
   const setXray = (on) => {
     [...decoders.values()].forEach((d) => d.finish());
     $$(SEL).forEach((el) => {
@@ -236,16 +241,34 @@ const parseLong = (s) => {
 };
 
 class MiniStore {
-  constructor() { this.data = new Map(); this.exp = new Map(); }
+  constructor() { this.data = new Map(); this.exp = new Map(); this.expired = 0; }
   get(k) { // lazy expiry, exactly where the server does it: on lookup
     const e = this.exp.get(k);
-    if (e !== undefined && e <= Date.now()) { this.data.delete(k); this.exp.delete(k); }
+    if (e !== undefined && e <= Date.now()) { this.data.delete(k); this.exp.delete(k); this.expired++; }
     return this.data.get(k);
+  }
+  // Active expiry, as in Database.activeExpireCycle: sample 20 keys that have a TTL, delete the
+  // expired ones, and go again while more than 25% of the sample was expired.
+  activeExpireCycle() {
+    const now = Date.now();
+    for (let round = 0; round < 16; round++) {
+      const keys = [...this.exp.keys()];
+      if (!keys.length) return;
+      const n = Math.min(20, keys.length);
+      let dead = 0;
+      for (let i = 0; i < n; i++) {
+        const k = keys[(Math.random() * keys.length) | 0];
+        const e = this.exp.get(k);
+        if (e !== undefined && e <= now) { this.data.delete(k); this.exp.delete(k); this.expired++; dead++; }
+      }
+      if (dead <= n / 4) return;
+    }
   }
   typed(k, t) { const v = this.get(k); if (v && v.t !== t) throw new RespError(WRONGTYPE); return v; }
   getOrCreate(k, t, make) { let v = this.typed(k, t); if (!v) { v = { t, v: make() }; this.data.set(k, v); } return v; }
   del(k) { const had = this.get(k) !== undefined; this.data.delete(k); this.exp.delete(k); return had; }
   setString(k, s) { this.data.set(k, { t: 'string', v: s }); this.exp.delete(k); }
+  put(k, s) { this.data.set(k, { t: 'string', v: s }); } // keeps the TTL (INCR, SET KEEPTTL)
   dropIfEmpty(k, v) { if ((v.t === 'list' ? v.v.length : v.v.size) === 0) this.del(k); }
 }
 
@@ -257,12 +280,12 @@ const incrBy = (db, k, by) => {
   if (v) cur = parseLong(v.v);
   const n = cur + by;
   if (n > MAX || n < MIN) throw new RespError('ERR increment or decrement would overflow');
-  if (v) v.v = String(n); else db.setString(k, String(n));
+  if (v) v.v = String(n); else db.put(k, String(n));
   return R.int(n);
 };
 const pop = (db, a, left) => {
+  if (a.length > 3) throw new RespError(`ERR wrong number of arguments for '${left ? 'lpop' : 'rpop'}' command`);
   const l = db.typed(a[1], 'list');
-  if (a.length > 3) throw new RespError(SYNTAX);
   if (a.length === 3) {
     const n = parseLong(a[2]);
     if (n < 0n) throw new RespError('ERR value is out of range, must be positive');
@@ -277,17 +300,49 @@ const pop = (db, a, left) => {
   db.dropIfEmpty(a[1], l);
   return R.bulk(x);
 };
-const expire = (db, k, ms) => {
-  if (!db.get(k)) return R.int(0);
-  if (ms <= 0) { db.del(k); return R.int(1); }
-  db.exp.set(k, Date.now() + ms);
+const expireCmd = (unit, name) => (db, a) => {
+  let nx = false, xx = false, gt = false, lt = false;
+  for (const o of a.slice(3)) {
+    const u = o.toUpperCase();
+    if (u === 'NX') nx = true; else if (u === 'XX') xx = true; else if (u === 'GT') gt = true; else if (u === 'LT') lt = true;
+    else throw new RespError('ERR Unsupported option ' + o);
+  }
+  if (nx && (xx || gt || lt)) throw new RespError('ERR NX and XX, GT or LT options at the same time are not compatible');
+  if (gt && lt) throw new RespError('ERR GT and LT options at the same time are not compatible');
+  const v = parseLong(a[2]), now = BigInt(Date.now());
+  const when = unit === 'EX' ? now + v * 1000n : unit === 'PX' ? now + v : unit === 'EXAT' ? v * 1000n : v;
+  if (when > MAX || when < MIN) throw new RespError(`ERR invalid expire time in '${name}' command`);
+  if (!db.get(a[1])) return R.int(0);
+  const cur = db.exp.has(a[1]) ? BigInt(db.exp.get(a[1])) : -1n; // -1: no TTL, "infinite" for GT/LT
+  const skip = (nx && cur >= 0n) || (xx && cur < 0n) || (gt && (cur < 0n || when <= cur)) || (lt && cur >= 0n && when >= cur);
+  if (skip) return R.int(0);
+  db.exp.set(a[1], Number(when)); // a deadline in the past: expired now, reclaimed lazily or actively
   return R.int(1);
+};
+const toAbsoluteMs = (unit, v, name) => { // StringCommands.toAbsoluteMillis
+  if (v <= 0n) throw new RespError(`ERR invalid expire time in '${name}' command`);
+  const now = BigInt(Date.now());
+  const ms = unit === 'EX' ? now + v * 1000n : unit === 'PX' ? now + v : unit === 'EXAT' ? v * 1000n : v;
+  if (ms > MAX) throw new RespError(`ERR invalid expire time in '${name}' command`);
+  return Number(ms);
+};
+const bpop = (left) => (db, a, srv) => {
+  const t = a[a.length - 1];
+  if (!/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(t) || !Number.isFinite(Number(t))) throw new RespError('ERR timeout is not a float or out of range');
+  if (Number(t) < 0) throw new RespError('ERR timeout is negative');
+  for (const k of a.slice(1, -1)) {
+    const l = db.typed(k, 'list');
+    if (l && l.v.length) { const x = left ? l.v.shift() : l.v.pop(); db.dropIfEmpty(k, l); return bulks([k, x]); }
+  }
+  if (srv.executing) return R.arr(null); // inside EXEC a blocking pop never blocks
+  throw new RespError('ERR [browser simulation] the Java server would park this client here until a push or the timeout; this console can\'t. See 04 / BLPOP.');
 };
 const ttl = (db, k, div) => {
   if (!db.get(k)) return R.int(-2);
   const e = db.exp.get(k);
   if (e === undefined) return R.int(-1);
-  return R.int(Math.round(Math.max(0, e - Date.now()) / div));
+  const left = Math.max(0, e - Date.now());
+  return R.int(div === 1 ? left : Math.floor((left + 500) / 1000)); // KeyCommands.ttl rounding
 };
 
 // name: [arity, fn]. Positive arity is exact, negative is a minimum, as in Redis.
@@ -301,23 +356,24 @@ const COMMANDS = {
     if (a[1] !== 'default') throw new RespError('WRONGPASS invalid username-password pair or user is disabled.');
     return R.ok;
   }],
-  set: [-3, (db, a) => {
-    let nx = false, xx = false, ms = null;
+  set: [-3, (db, a) => { // SET key value [NX|XX] [GET] [EX|PX|EXAT|PXAT n | KEEPTTL]
+    let nx = false, xx = false, get = false, keepTtl = false, at = -1, opt = null;
     for (let i = 3; i < a.length; i++) {
-      const o = a[i].toLowerCase();
-      if (o === 'nx' && !xx) nx = true;
-      else if (o === 'xx' && !nx) xx = true;
-      else if ((o === 'ex' || o === 'px') && ms === null && i + 1 < a.length) {
-        const v = parseLong(a[++i]);
-        if (v <= 0n) throw new RespError("ERR invalid expire time in 'set' command");
-        ms = Number(v) * (o === 'ex' ? 1000 : 1);
-      } else throw new RespError(SYNTAX);
+      const o = a[i].toUpperCase();
+      if (o === 'NX' && !xx) nx = true;
+      else if (o === 'XX' && !nx) xx = true;
+      else if (o === 'GET') get = true;
+      else if (o === 'KEEPTTL' && opt === null) keepTtl = true;
+      else if (['EX', 'PX', 'EXAT', 'PXAT'].includes(o) && opt === null && !keepTtl && i + 1 < a.length) { opt = o; at = toAbsoluteMs(o, parseLong(a[++i]), 'set'); }
+      else throw new RespError(SYNTAX);
     }
-    const exists = db.get(a[1]) !== undefined;
-    if ((nx && exists) || (xx && !exists)) return R.nil;
-    db.setString(a[1], a[2]);
-    if (ms !== null) db.exp.set(a[1], Date.now() + ms);
-    return R.ok;
+    let old = null;
+    if (get) { const v = db.typed(a[1], 'string'); old = v ? v.v : null; }
+    const exists = get ? old !== null : db.get(a[1]) !== undefined;
+    if ((nx && exists) || (xx && !exists)) return get ? R.bulk(old) : R.nil;
+    if (keepTtl) db.put(a[1], a[2]); else db.setString(a[1], a[2]);
+    if (at >= 0) db.exp.set(a[1], at);
+    return get ? R.bulk(old) : R.ok;
   }],
   get: [2, (db, a) => { const v = db.typed(a[1], 'string'); return R.bulk(v ? v.v : null); }],
   strlen: [2, (db, a) => { const v = db.typed(a[1], 'string'); return R.int(v ? byteLen(v.v) : 0); }],
@@ -326,7 +382,7 @@ const COMMANDS = {
   incr: [2, (db, a) => incrBy(db, a[1], 1n)],
   decr: [2, (db, a) => incrBy(db, a[1], -1n)],
   incrby: [3, (db, a) => incrBy(db, a[1], parseLong(a[2]))],
-  decrby: [3, (db, a) => incrBy(db, a[1], -parseLong(a[2]))],
+  decrby: [3, (db, a) => { const by = parseLong(a[2]); if (by === MIN) throw new RespError('ERR decrement would overflow'); return incrBy(db, a[1], -by); }],
   mget: [-2, (db, a) => R.arr(a.slice(1).map((k) => { const v = db.get(k); return R.bulk(v && v.t === 'string' ? v.v : null); }))],
   mset: [-3, (db, a) => {
     if (a.length % 2 === 0) throw new RespError("ERR wrong number of arguments for 'mset' command");
@@ -334,11 +390,16 @@ const COMMANDS = {
     return R.ok;
   }],
   keys: [2, (db, a) => { const re = globToRe(a[1]); return bulks([...db.data.keys()].filter((k) => db.get(k) && re.test(k))); }],
-  dbsize: [1, (db) => R.int([...db.data.keys()].filter((k) => db.get(k)).length)],
-  flushall: [-1, (db) => { db.data.clear(); db.exp.clear(); return R.ok; }],
+  dbsize: [1, (db) => R.int(db.data.size)], // like Database.size(): expired-but-unreclaimed keys count
+  flushall: [-1, (db, a) => {
+    if (a.length > 2 || (a.length === 2 && !['SYNC', 'ASYNC'].includes(a[1].toUpperCase()))) throw new RespError(SYNTAX);
+    db.data.clear(); db.exp.clear(); return R.ok;
+  }],
   type: [2, (db, a) => { const v = db.get(a[1]); return R.simple(v ? v.t : 'none'); }],
-  expire: [3, (db, a) => expire(db, a[1], Number(parseLong(a[2])) * 1000)],
-  pexpire: [3, (db, a) => expire(db, a[1], Number(parseLong(a[2])))],
+  expire: [-3, expireCmd('EX', 'expire')],
+  pexpire: [-3, expireCmd('PX', 'pexpire')],
+  expireat: [-3, expireCmd('EXAT', 'expireat')],
+  pexpireat: [-3, expireCmd('PXAT', 'pexpireat')],
   ttl: [2, (db, a) => ttl(db, a[1], 1000)],
   pttl: [2, (db, a) => ttl(db, a[1], 1)],
   persist: [2, (db, a) => R.int(db.get(a[1]) && db.exp.delete(a[1]) ? 1 : 0)],
@@ -348,18 +409,18 @@ const COMMANDS = {
   rpop: [-2, (db, a) => pop(db, a, false)],
   llen: [2, (db, a) => { const l = db.typed(a[1], 'list'); return R.int(l ? l.v.length : 0); }],
   lrange: [4, (db, a) => {
+    let s = Number(parseLong(a[2])), e = Number(parseLong(a[3])); // parsed first, as in ListCommands
     const l = db.typed(a[1], 'list');
-    let s = Number(parseLong(a[2])), e = Number(parseLong(a[3]));
     if (!l) return R.arr([]);
     const n = l.v.length;
     if (s < 0) s += n; if (e < 0) e += n; if (s < 0) s = 0;
     if (s > e || s >= n) return R.arr([]);
     return bulks(l.v.slice(s, Math.min(e, n - 1) + 1));
   }],
-  blpop: [-3, (db, a) => {
-    for (const k of a.slice(1, -1)) { const l = db.typed(k, 'list'); if (l) { const x = l.v.shift(); db.dropIfEmpty(k, l); return bulks([k, x]); } }
-    throw new RespError('ERR this console can\'t park a client: scroll to 04 to watch BLPOP block');
-  }],
+  blpop: [-3, bpop(true)],
+  brpop: [-3, bpop(false)],
+  select: [2, (db, a) => { if (parseLong(a[1]) !== 0n) throw new RespError('ERR DB index is out of range'); return R.ok; }],
+  publish: [3, () => R.int(0)], // no other connections exist in the browser, so nobody receives it
   hset: [-4, (db, a) => {
     if (a.length % 2 === 1) throw new RespError("ERR wrong number of arguments for 'hset' command");
     const h = db.getOrCreate(a[1], 'hash', () => new Map());
@@ -381,9 +442,10 @@ const COMMANDS = {
 };
 
 class MiniServer {
-  constructor() { this.db = new MiniStore(); this.inMulti = false; this.queue = []; this.dirty = false; }
+  constructor() { this.db = new MiniStore(); this.inMulti = false; this.queue = []; this.dirty = false; this.commands = 0; this.executing = false; }
   run(a) {
-    try { return COMMANDS[a[0].toLowerCase()][1](this.db, a); }
+    this.commands++;
+    try { return COMMANDS[a[0].toLowerCase()][1](this.db, a, this); }
     catch (e) { if (e instanceof RespError) return R.err(e.message); throw e; }
   }
   dispatch(a) {
@@ -398,6 +460,7 @@ class MiniServer {
       if (this.inMulti) this.dirty = true;
       return R.err(`ERR wrong number of arguments for '${name}' command`);
     }
+    if (name === 'multi' || name === 'exec' || name === 'discard') this.commands++;
     if (name === 'multi') {
       if (this.inMulti) return R.err('ERR MULTI calls can not be nested');
       this.inMulti = true; this.queue = []; this.dirty = false;
@@ -408,7 +471,8 @@ class MiniServer {
       const q = this.queue, dirty = this.dirty;
       this.inMulti = false; this.queue = [];
       if (dirty) return R.err('EXECABORT Transaction discarded because of previous errors.');
-      return R.arr(q.map((x) => this.run(x)));
+      this.executing = true;
+      try { return R.arr(q.map((x) => this.run(x))); } finally { this.executing = false; }
     }
     if (name === 'discard') {
       if (!this.inMulti) return R.err('ERR DISCARD without MULTI');
@@ -520,7 +584,8 @@ const packetHtml = (bytes) => {
   };
   const spin = () => { arc.classList.remove('is-spinning'); void arc.getBoundingClientRect(); arc.classList.add('is-spinning'); };
 
-  line('l-sys', '# connected to elzer0:6379, a port of the server\'s command layer running in your browser');
+  line('l-sys', '# browser simulation: a JavaScript port of ElZer0\'s command layer.');
+  line('l-sys', '# same replies and errors as the Java server, but no Java, no socket, no AOF.');
   line('l-sys', '# try a chip below, or type HELP');
 
   const submit = (raw) => {
@@ -556,6 +621,7 @@ const packetHtml = (bytes) => {
       await sleep(Math.min(700, 160 + repBytes.length * 5));
       replies.forEach((r) => line(r.type === 'error' ? 'l-rep l-err' : 'l-rep', formatReply(r)));
       stage.textContent = 'idle · select() sleeping';
+      renderInspector();
     });
   };
 
@@ -565,16 +631,64 @@ const packetHtml = (bytes) => {
     if (e.key === 'ArrowDown') { hIdx = Math.min(history.length, hIdx + 1); input.value = history[hIdx] ?? ''; e.preventDefault(); }
   });
   let typing = false;
-  $$('#chips .chip').forEach((chip) => chip.addEventListener('click', async () => {
+  const typeAndSubmit = async (text) => {
     if (typing) return;
     typing = true;
-    const text = chip.textContent;
     input.value = '';
     for (const ch of text) { input.value += ch; await sleep(14); }
     submit(input.value);
     input.value = '';
     typing = false;
-  }));
+  };
+  $$('#chips .chip').forEach((chip) => chip.addEventListener('click', () => typeAndSubmit(chip.textContent)));
+
+  // The command reference's "Run" buttons send their example here.
+  addEventListener('elzer0:run', async (e) => {
+    $('#console').scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+    await sleep(500);
+    input.focus({ preventScroll: true });
+    typeAndSubmit(e.detail);
+  });
+
+  // ---- keyspace inspector: reads the simulation's own MiniStore (no separate mock data)
+  const ins = { body: $('#insBody'), empty: $('#insEmpty'), keys: $('#insKeys'), ttl: $('#insTtl'), cmds: $('#insCmds'), expired: $('#insExpired') };
+  const cut = (t, n = 60) => (t.length > n ? t.slice(0, n) + '…' : t);
+  const preview = (v) => {
+    switch (v.t) {
+      case 'string': return quote(v.v);
+      case 'list': return `[${v.v.map(quote).join(', ')}]`;
+      case 'hash': return `{${[...v.v].map(([f, x]) => `${quote(f)}: ${quote(x)}`).join(', ')}}`;
+      default: return `{${[...v.v].map(quote).join(', ')}}`;
+    }
+  };
+  const size = (v) => v.t === 'string' ? `${byteLen(v.v)} B` : `${v.t === 'list' ? v.v.length : v.v.size} item${(v.t === 'list' ? v.v.length : v.v.size) === 1 ? '' : 's'}`;
+  const ttlText = (ms) => ms >= 60000 ? `${Math.floor(ms / 60000)}m ${Math.floor((ms % 60000) / 1000)}s` : ms >= 10000 ? `${Math.floor(ms / 1000)}s` : `${(ms / 1000).toFixed(1)}s`;
+  let inspectorVisible = true;
+  const renderInspector = () => {
+    const db = server.db, now = Date.now();
+    ins.keys.textContent = db.data.size;
+    ins.ttl.textContent = db.exp.size;
+    ins.cmds.textContent = server.commands;
+    ins.expired.textContent = db.expired;
+    const rows = [...db.data].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).slice(0, 200);
+    ins.body.innerHTML = rows.map(([k, v]) => {
+      const e = db.exp.get(k);
+      let ttl = '<span class="ins-none">none</span>', cls = '';
+      if (e !== undefined) {
+        const left = e - now;
+        if (left <= 0) { ttl = 'expired · not yet reclaimed'; cls = ' class="ins-dead"'; }
+        else ttl = ttlText(left);
+      }
+      return `<tr${cls}><th scope="row">${esc(cut(k, 32))}</th><td><span class="ins-type ins-type--${v.t}">${v.t}</span></td>` +
+        `<td><span class="ins-val">${esc(cut(preview(v)))}</span> <span class="ins-size">${size(v)}</span></td><td>${ttl}</td></tr>`;
+    }).join('');
+    ins.empty.hidden = rows.length > 0;
+  };
+  new IntersectionObserver((en) => { inspectorVisible = en[0].isIntersecting; }).observe($('#inspector'));
+  // hz 10, like the server cron: active expiry, then refresh the TTL column while it's on screen.
+  let tick = 0;
+  setInterval(() => { server.db.activeExpireCycle(); if (inspectorVisible && ++tick % 3 === 0) renderInspector(); }, 100);
+  renderInspector();
 }
 
 /* =====================================================================
@@ -975,32 +1089,191 @@ class StepParser {
 }
 
 /* =====================================================================
-   11. Benchmarks
+   11. Benchmarks: every figure comes from bench-data.js, which
+       scripts/site_bench_data.py generates from bench/results/*.csv.
    ===================================================================== */
 {
-  const rows = [
-    ['PING_MBULK', 1427756, 1249688, 1816860], ['SET', 1249375, 1175917, 1537988], ['GET', 1249063, 1249063, 1665556],
-    ['INCR', 1249375, 1110371, 1537515], ['LPUSH', 1110371, 1175641, 1537043], ['LPOP', 1051525, 1332978, 1666111],
-    ['SADD', 1175641, 1176194, 1537515], ['HSET', 1175641, 1175917, 1537988], ['LRANGE_100', 277146, 434179, 453926],
-    ['MSET', 587337, 908265, 999400],
+  const bench = $('#bench'), legend = $('#benchLegend'), caption = $('#benchCaption'), lat = $('#latTable');
+  const segs = $$('.bench-ctl .seg');
+  const NAMES = Object.keys(BENCH.current.clone.p16);
+  const C = BENCH.current, P = BENCH.profile;
+  const VIEWS = {
+    p16: { series: [['redis', 'Redis 7.4', C.redis.p16], ['after', `ElZer0 ${C.label}`, C.clone.p16]],
+      caption: 'Pipeline depth 16 · 50 clients · 4 benchmark threads · 5,000,000 requests per test. Here the servers\' CPU work is what\'s measured.' },
+    p1: { series: [['redis', 'Redis 7.4', C.redis.p1], ['after', `ElZer0 ${C.label}`, C.clone.p1]],
+      caption: 'No pipelining · 50 clients · 1 benchmark thread · 200,000 requests per test. Every request is a network round trip, so both servers hit the same ceiling.' },
+    profile: { series: [['redis', 'Redis 7.4', P.redis], ['before', 'ElZer0 before profiling', P.before], ['after', 'ElZer0 after', P.after]],
+      caption: 'Pipeline depth 16, same settings · ElZer0 before and after the JFR-driven fixes. The Redis bar comes from the "after" run.' },
+  };
+  const ms = (v) => v.toFixed(3);
+  const render = (view, animate) => {
+    const { series, caption: text } = VIEWS[view];
+    const first = series[0][2], last = series[series.length - 1][2];
+    const max = Math.max(...series.flatMap(([, , d]) => NAMES.map((n) => d[n].rps)));
+    legend.innerHTML = series.map(([cls, label]) => `<span role="columnheader"><i class="sw sw--${cls}"></i>${label}</span>`).join('');
+    $$('.brow', bench).forEach((r) => r.remove());
+    NAMES.forEach((name) => {
+      const row = document.createElement('div');
+      row.className = 'brow'; row.setAttribute('role', 'row');
+      const bars = series.map(([cls, label, d], i) => {
+        let text = `${fmtCompact(d[name].rps)} req/s`;
+        if (i === series.length - 1) {
+          const base = view === 'profile' ? series[1][2][name].rps : first[name].rps;
+          const pct = Math.round((d[name].rps / base - 1) * 100);
+          text += view === 'profile' ? ` · ${pct >= 0 ? '+' : ''}${pct}% vs before` : ` · ${Math.round(d[name].rps / first[name].rps * 100)}% of Redis`;
+        }
+        return `<div class="bbar bbar--${cls}" style="width:${(d[name].rps / max) * 82}%" role="cell" aria-label="${label}: ${text}"><span>${text}</span></div>`;
+      }).join('');
+      row.innerHTML = `<p class="brow__name" role="rowheader">${name}</p><div class="brow__bars">${bars}</div>`;
+      bench.append(row);
+      if (animate && !reduced) $$('.bbar', row).forEach((b, i) => b.animate([{ clipPath: 'inset(0 100% 0 0)' }, { clipPath: 'inset(0 -400px 0 0)' }], { duration: 520, delay: i * 60, easing: 'cubic-bezier(.16,1,.3,1)', fill: 'backwards' }));
+    });
+    caption.textContent = text;
+    const head = series.map(([, label]) => `<th scope="col">${label} p50</th><th scope="col">${label} p99</th>`).join('');
+    lat.innerHTML = `<thead><tr><th scope="col">test</th>${head}</tr></thead><tbody>` + NAMES.map((n) =>
+      `<tr><th scope="row">${n}</th>` + series.map(([, , d], i) => {
+        const better = i === series.length - 1 && series.length === 2 && d[n].p99 > first[n].p99 ? ' class="lat--worse"' : '';
+        return `<td>${ms(d[n].p50)}</td><td${better}>${ms(d[n].p99)}</td>`;
+      }).join('') + '</tr>').join('') + '</tbody>';
+    void last;
+  };
+  segs.forEach((b) => b.addEventListener('click', () => {
+    segs.forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    render(b.dataset.view, true);
+  }));
+  render('p16', false);
+
+  const METHOD = [
+    ['machine', 'Intel Core i5-12500H laptop (12 cores, 16 threads), 16 GB RAM, Windows 11 Home'],
+    ['docker', 'Docker Desktop 29.9, WSL2 VM with 16 vCPUs and 7.6 GiB, Linux 6.6'],
+    ['redis', 'redis:7.4 image (7.4.12), persistence off: --save "" --appendonly no'],
+    ['elzer0', 'eclipse-temurin:21-jre (OpenJDK 21), -Xms1g -Xmx1g, AOF off, one JIT warm-up pass before measuring'],
+    ['client', 'redis-benchmark 7.4 in a third container on the same Docker network, 50 clients, default 3-byte values'],
+    ['runs', 'No pipelining: 1 thread, 200,000 requests per test. Pipeline 16: 4 threads, 5,000,000 requests per test. One run per configuration, no averaging'],
+    ['precision', 'With --threads, redis-benchmark times runs in 250 ms steps, so pipelined results move in steps of about 7%'],
+    ['builds', `Current: ${C.label} (backpressure, buffer limits and AUTH included). Before/after: the commits around the profiling fixes`],
   ];
-  const max = 1816860;
-  const bench = $('#bench');
-  rows.forEach(([name, redis, before, after]) => {
-    const row = document.createElement('div');
-    row.className = 'brow'; row.setAttribute('role', 'row');
-    const bar = (cls, v, label) => `<div class="bbar bbar--${cls}" style="width:${(v / max) * 82}%" role="cell" aria-label="${label}"><span>${label}</span></div>`;
-    row.innerHTML = `<p class="brow__name" role="rowheader">${name}</p><div class="brow__bars">` +
-      bar('redis', redis, fmtCompact(redis)) + bar('before', before, fmtCompact(before)) +
-      bar('after', after, `${fmtCompact(after)} · ${after >= before ? '+' : ''}${Math.round((after / before - 1) * 100)}% vs before`) + '</div>';
-    bench.append(row);
+  $('#methodList').innerHTML = METHOD.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join('');
+}
+
+/* =====================================================================
+   11b. Architecture map: the Java classes a request passes through.
+   ===================================================================== */
+{
+  const svg = $('#archSvg');
+  const SRC = 'https://github.com/ManishAdithya/ElZer0/blob/main/src/main/java/io/github/manishadithya/redis/';
+  const W = 170, H = 64;
+  const N = [
+    ['tcp', 20, 228, 'TCP connections', 'server/Client.java', 'One Client per socket: input and output ByteBufs, parser state, subscriptions, BLPOP and MULTI state. Slow readers are paused; clients past a buffer limit are closed.'],
+    ['loop', 220, 228, 'NIO Selector loop', 'server/RedisServer.java', 'One thread, one Selector. Accepts connections (maxclients, protected mode), reads 16 KB per ready socket, and before sleeping writes the AOF, then every reply. Runs the cron (active expiry, auto-rewrite) 10 times a second.'],
+    ['writer', 220, 96, 'RESP writer', 'protocol/RespWriter.java', 'Encodes replies into the client\'s output ByteBuf, with cached headers for small lengths. The loop flushes them once per iteration; OP_WRITE only while a backlog remains.'],
+    ['parser', 420, 96, 'RESP2 parser', 'protocol/RespParser.java', 'A resumable state machine over the client\'s input ByteBuf: commands split across reads, pipelines, inline commands, and hard limits on every length.'],
+    ['disp', 420, 228, 'Command dispatcher', 'server/CommandDispatcher.java', 'Looks up the command, checks arity, AUTH, subscribed mode and MULTI queueing, runs it, sends writes to the AOF, then wakes clients blocked on keys it touched. Applies backpressure to clients that don\'t read.'],
+    ['reg', 620, 14, 'Command registry', 'command/CommandRegistry.java', '58 commands in an open-addressing table hashed over the raw bytes with ASCII case folding: no String or allocation per lookup.'],
+    ['db', 620, 108, 'Database', 'store/Database.java', 'HashMap from binary-safe ByteString keys to byte[], RedisList, RedisHash or RedisSet, plus the ExpireTable. Lazy expiry on every lookup; active sampling from the cron.'],
+    ['pubsub', 620, 200, 'Pub/Sub', 'server/PubSub.java', 'Channel and pattern subscriptions. PUBLISH appends the message to every matching subscriber\'s output buffer, subject to the pub/sub output limit.'],
+    ['block', 620, 292, 'Blocking manager', 'server/BlockingManager.java', 'BLPOP/BRPOP waiters in per-key FIFO queues plus a deadline set that bounds the select() timeout. A push marks the key ready; waiters are served after that command completes.'],
+    ['aof', 420, 400, 'Append-only file', 'persistence/AppendOnlyFile.java', 'Writes are buffered and written once per loop iteration, before that iteration\'s replies (group commit). fsync always, everysec (background thread) or no. Stores absolute expiry times.'],
+    ['rewrite', 620, 400, 'AOF rewriter', 'persistence/AofRewriter.java', 'BGREWRITEAOF: a background thread serializes the snapshot taken on the loop thread (one command per key, 64 items per command), then the file is swapped atomically.'],
+    ['loader', 220, 400, 'AOF loader', 'persistence/AofLoader.java', 'At startup, replays the AOF through the dispatcher before the port opens. Cuts a torn last command or an unfinished MULTI; refuses corruption in the middle.'],
+  ].map(([id, x, y, name, file, desc]) => ({ id, x, y, name, file, desc }));
+  const byId = Object.fromEntries(N.map((n) => [n.id, n]));
+  const E = [
+    ['tcp', 'loop', 'bytes in · out', true], ['loop', 'parser', 'read() 16 KB'], ['parser', 'disp', 'args'],
+    ['disp', 'reg', 'lookup'], ['disp', 'db', 'execute'], ['disp', 'pubsub', 'PUBLISH'], ['disp', 'block', 'BLPOP · push'],
+    ['disp', 'aof', 'writes'], ['aof', 'rewrite', 'BGREWRITEAOF'], ['loader', 'disp', 'replay'],
+    ['disp', 'writer', 'replies'], ['writer', 'loop', 'flush'],
+  ];
+  const NS = 'http://www.w3.org/2000/svg';
+  const el = (tag, attrs, parent) => { const e = document.createElementNS(NS, tag); Object.entries(attrs).forEach(([k, v]) => e.setAttribute(k, v)); parent?.append(e); return e; };
+  // point where the segment from a box's center towards (tx, ty) leaves the box
+  const exit = (n, tx, ty) => {
+    const cx = n.x + W / 2, cy = n.y + H / 2, dx = tx - cx, dy = ty - cy;
+    const t = Math.min(Math.abs((W / 2) / (dx || 1e-9)), Math.abs((H / 2) / (dy || 1e-9)));
+    return [cx + dx * t, cy + dy * t];
+  };
+  const defs = el('defs', {}, svg);
+  const marker = el('marker', { id: 'archArrow', viewBox: '0 0 10 10', refX: '9', refY: '5', markerWidth: '7', markerHeight: '7', orient: 'auto-start-reverse' }, defs);
+  el('path', { d: 'M0,0 L10,5 L0,10 z', class: 'archmap__head' }, marker);
+  const edges = E.map(([a, b, label, both]) => {
+    const A = byId[a], B = byId[b];
+    const [x1, y1] = exit(A, B.x + W / 2, B.y + H / 2), [x2, y2] = exit(B, A.x + W / 2, A.y + H / 2);
+    const g = el('g', { class: 'archmap__edge' }, svg);
+    const line = el('line', { x1, y1, x2, y2, 'marker-end': 'url(#archArrow)' }, g);
+    if (both) line.setAttribute('marker-start', 'url(#archArrow)');
+    const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+    const t = el('text', { x: mx, y: my - 6, 'text-anchor': 'middle', class: 'archmap__label' }, g);
+    t.textContent = label;
+    return { a, b, g };
   });
+  const info = { pkg: $('#archPkg'), name: $('#archName'), desc: $('#archDesc'), link: $('#archLink') };
+  const nodes = N.map((n) => {
+    const a = el('a', { href: SRC + n.file, class: 'archmap__node', tabindex: '0', 'aria-label': `${n.name}: ${n.file}` }, svg);
+    el('rect', { x: n.x, y: n.y, width: W, height: H }, a);
+    const t1 = el('text', { x: n.x + 12, y: n.y + 27, class: 'archmap__name' }, a); t1.textContent = n.name;
+    const t2 = el('text', { x: n.x + 12, y: n.y + 47, class: 'archmap__file' }, a); t2.textContent = n.file.split('/')[1];
+    const on = () => {
+      svg.classList.add('is-focus');
+      nodes.forEach((m) => m.a.classList.toggle('is-on', m.n === n));
+      edges.forEach((e) => {
+        const hit = e.a === n.id || e.b === n.id;
+        e.g.classList.toggle('is-on', hit);
+        if (hit) nodes.forEach((m) => { if (m.n.id === (e.a === n.id ? e.b : e.a)) m.a.classList.add('is-near'); });
+      });
+      info.pkg.textContent = n.file.split('/')[0] + '/';
+      info.name.textContent = n.name;
+      info.desc.textContent = n.desc;
+      info.link.href = SRC + n.file;
+      info.link.textContent = `Open ${n.file.split('/')[1]} ↗`;
+    };
+    a.addEventListener('pointerenter', () => { nodes.forEach((m) => m.a.classList.remove('is-near')); on(); });
+    a.addEventListener('focus', () => { nodes.forEach((m) => m.a.classList.remove('is-near')); on(); });
+    return { n, a };
+  });
+  svg.setAttribute('viewBox', '0 0 810 480');
+}
+
+/* =====================================================================
+   11c. Command reference (data in commands.js, checked against the Java)
+   ===================================================================== */
+{
+  const list = $('#crefList'), search = $('#crefSearch'), count = $('#crefCount');
+  list.innerHTML = REFERENCE.map((c, i) => `
+    <details class="cref__item" data-i="${i}">
+      <summary><span class="cref__name">${c.name}</span><span class="cref__group">${c.group}</span><span class="cref__syn">${esc(c.syntax)}</span></summary>
+      <div class="cref__body">
+        <p>${esc(c.summary)}</p>
+        <dl class="cref__facts">
+          <div><dt>returns</dt><dd>${esc(c.returns)}</dd></div>
+          <div><dt>complexity</dt><dd>${esc(c.complexity)}</dd></div>
+          <div><dt>source</dt><dd><a href="${GROUP_FILES[c.group]}">${GROUP_FILES[c.group].split('/').pop()} ↗</a></dd></div>
+        </dl>
+        <div class="cref__ex"><code>${esc(c.example)}</code>${c.run
+          ? `<button class="btn btn--paper cref__run" type="button" data-i="${i}" aria-label="Run ${esc(c.example)} in the browser console">Run ▸</button>`
+          : '<span class="cref__tag">JAVA ONLY</span>'}</div>
+        ${c.note ? `<p class="cref__note">${esc(c.note)}</p>` : ''}
+      </div>
+    </details>`).join('');
+  const items = $$('.cref__item', list);
+  const hay = REFERENCE.map((c) => [c.name, c.group, c.syntax, c.summary, c.returns, c.complexity].join(' ').toLowerCase());
+  const filter = () => {
+    const q = search.value.trim().toLowerCase();
+    let shown = 0;
+    items.forEach((it, i) => { const hit = !q || q.split(/\s+/).every((w) => hay[i].includes(w)); it.hidden = !hit; if (hit) shown++; });
+    count.textContent = `${shown} of ${REFERENCE.length} commands`;
+  };
+  search.addEventListener('input', filter);
+  list.addEventListener('click', (e) => {
+    const b = e.target.closest('.cref__run');
+    if (b) dispatchEvent(new CustomEvent('elzer0:run', { detail: REFERENCE[+b.dataset.i].example }));
+  });
+  filter();
 }
 
 /* =====================================================================
    12. Misc: write-head reveal for big blocks, copy buttons
    ===================================================================== */
-$$('.console, .stream, .lab, .blpop, .aof, .anatomy, .bench').forEach((el) => el.classList.add('print'));
+$$('.console, .stream, .lab, .blpop, .aof, .anatomy, .bench, .inspector, .archmap, .trades, .scope').forEach((el) => el.classList.add('print'));
 $$('.cmd').forEach((c) => {
   const b = $('.copy', c);
   b.addEventListener('click', async () => {

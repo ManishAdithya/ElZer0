@@ -25,6 +25,7 @@
       <a href="#blocking">BLPOP</a>
       <a href="#aof">AOF</a>
       <a href="#numbers">Numbers</a>
+      <a href="#reference">Reference</a>
     </nav>
     <button class="xray-toggle" id="xray" type="button" aria-pressed="false" title="See the page as raw RESP bytes (R)">
       <span class="xray-toggle__dot"></span>X-RAY <kbd>R</kbd>
@@ -56,7 +57,7 @@
       <h1 class="hero__title" data-resp-decode aria-label="ElZer0">ElZer0</h1>
       <p class="hero__lede">
         A Redis-compatible server written from scratch.
-        <strong>One thread. One selector. Every byte accounted for.</strong>
+        <strong>One command thread. One selector. Every byte accounted for.</strong>
         <code>redis-cli</code>, <code>redis-benchmark</code> and Jedis connect to it unmodified.
       </p>
       <div class="hero__ctas">
@@ -65,9 +66,9 @@
       </div>
 
       <dl class="spec" aria-label="Key figures">
-        <div class="spec__cell"><dt>Peak pipelined</dt><dd><span data-count="1816860" data-format="compact">0</span><small>req/s</small></dd></div>
+        <div class="spec__cell"><dt>GET, pipeline 16</dt><dd><span data-count="1666111" data-format="compact">0</span><small>req/s · see 06</small></dd></div>
         <div class="spec__cell"><dt>Tests</dt><dd><span data-count="141">0</span><small>unit + IT</small></dd></div>
-        <div class="spec__cell"><dt>Commands</dt><dd><span data-count="57">0</span><small>RESP2</small></dd></div>
+        <div class="spec__cell"><dt>Commands</dt><dd><span data-count="58">0</span><small>RESP2</small></dd></div>
         <div class="spec__cell"><dt>Threads on the hot path</dt><dd><span data-count="1">0</span><small>always</small></dd></div>
       </dl>
 
@@ -77,9 +78,9 @@
     <!-- ============================================================== console -->
     <section class="sec" id="console">
       <header class="sec__head">
-        <p class="sec__no mono">01 / CONSOLE</p>
+        <p class="sec__no mono">01 / CONSOLE · BROWSER SIMULATION</p>
         <h2 class="sec__title" data-resp-decode>Talk to it.</h2>
-        <p class="sec__kicker">This is a working port of ElZer0's command layer, running in your browser. Type a command and watch it cross the wire as RESP, go through the single event loop, and come back as a reply.</p>
+        <p class="sec__kicker">A JavaScript port of ElZer0's command layer runs in your browser: same replies and error strings as the Java server, but no Java, no socket and no AOF. Type a command to see the RESP bytes the real server would receive and send, and watch the keyspace change below.</p>
       </header>
 
       <div class="console">
@@ -120,15 +121,36 @@
         <button type="button" class="chip mono">MULTI; INCR a; INCR a; EXEC</button>
         <button type="button" class="chip mono">PING; PING; PING; PING</button>
       </div>
-      <p class="note mono">Tip: separate commands with <b>;</b> to pipeline them. They travel in one TCP write and come back in one.</p>
+      <p class="note mono">Tip: separate commands with <b>;</b> to pipeline them. On the real server they would travel in one TCP write and come back in one.</p>
+
+      <div class="inspector" id="inspector">
+        <div class="inspector__head">
+          <p class="mono k">Keyspace inspector · live state of the simulation above</p>
+          <dl class="inspector__stats mono">
+            <div><dt>keys</dt><dd id="insKeys">0</dd></div>
+            <div><dt>with a TTL</dt><dd id="insTtl">0</dd></div>
+            <div><dt>commands executed</dt><dd id="insCmds">0</dd></div>
+            <div><dt>expired keys reclaimed</dt><dd id="insExpired">0</dd></div>
+          </dl>
+        </div>
+        <div class="inspector__scroll">
+          <table class="inspector__table mono">
+            <caption class="sr-only">Keys in the simulated database</caption>
+            <thead><tr><th scope="col">key</th><th scope="col">type</th><th scope="col">value</th><th scope="col">TTL</th></tr></thead>
+            <tbody id="insBody"></tbody>
+          </table>
+        </div>
+        <p class="inspector__empty mono" id="insEmpty">(empty keyspace) run a command above</p>
+        <p class="inspector__note mono">Expiry works as in the server: a key past its deadline is reclaimed when something reads it (lazy) or when the 10-per-second sampling cycle finds it (active). Until then it shows as "expired · not yet reclaimed", and DBSIZE still counts it, as on the Java server.</p>
+      </div>
     </section>
 
     <!-- ============================================================== stream -->
     <section class="sec sec--ink" id="stream">
       <header class="sec__head">
-        <p class="sec__no mono">02 / THE BYTE STREAM</p>
+        <p class="sec__no mono">02 / THE BYTE STREAM · BROWSER SIMULATION</p>
         <h2 class="sec__title" data-resp-decode>TCP doesn't know what a command is.</h2>
-        <p class="sec__kicker">One <code>read()</code> can return half a command, or forty of them. ElZer0's parser is a resumable state machine: it consumes whole arguments as soon as they arrive and parks mid-command until the next segment lands. Chop the stream yourself.</p>
+        <p class="sec__kicker">One <code>read()</code> can return half a command, or forty of them. ElZer0's parser is a resumable state machine: it consumes whole arguments as soon as they arrive and parks mid-command until the next segment lands. Chop the stream yourself: the parser below is a line-for-line JavaScript port of <code>RespParser</code>.</p>
       </header>
 
       <div class="stream">
@@ -152,9 +174,9 @@
     <!-- ============================================================== expiry -->
     <section class="sec" id="expiry">
       <header class="sec__head">
-        <p class="sec__no mono">03 / EXPIRY</p>
+        <p class="sec__no mono">03 / EXPIRY · BROWSER SIMULATION</p>
         <h2 class="sec__title" data-resp-decode>Every key dies twice.</h2>
-        <p class="sec__kicker"><b>Lazily</b>, the moment someone touches it after its deadline. And <b>actively</b>: ten times a second the server samples 20 random keys with a TTL, deletes the dead ones, and samples again if more than 25% were dead. Hover a cell to "read" it.</p>
+        <p class="sec__kicker"><b>Lazily</b>, the moment someone touches it after its deadline. And <b>actively</b>: ten times a second (<code>--hz 10</code>) the server samples 20 random keys with a TTL, deletes the dead ones, and samples again if more than 25% were dead, within a time budget of 25% of the tick. Hover a cell to "read" it. (600 simulated keys with 2.5–18.5 s TTLs.)</p>
       </header>
 
       <div class="lab">
@@ -175,7 +197,7 @@
     <!-- ============================================================== blocking -->
     <section class="sec sec--orange" id="blocking">
       <header class="sec__head">
-        <p class="sec__no mono">04 / BLPOP</p>
+        <p class="sec__no mono">04 / BLPOP · BROWSER SIMULATION</p>
         <h2 class="sec__title" data-resp-decode>Blocking, without blocking.</h2>
         <p class="sec__kicker">The event-loop thread can never wait, or nobody could push. So "blocked" is just a state of the client: it's parked in a FIFO under the key with no reply. A push marks the key ready, and after the command completes, waiters are served first-come, first-served.</p>
       </header>
@@ -199,9 +221,9 @@
     <!-- ============================================================== AOF -->
     <section class="sec" id="aof">
       <header class="sec__head">
-        <p class="sec__no mono">05 / PERSISTENCE</p>
+        <p class="sec__no mono">05 / PERSISTENCE · BROWSER SIMULATION</p>
         <h2 class="sec__title" data-resp-decode>Write it down before you say OK.</h2>
-        <p class="sec__kicker">Every write is appended to the AOF before the reply leaves. Pull the plug mid-write and the file ends in half a command, which was never acknowledged, so recovery cuts it off. Compaction rewrites history into the shortest equivalent log.</p>
+        <p class="sec__kicker">With <code>--appendonly yes</code> (off by default), every write reaches the AOF before its reply is sent. Pull the plug mid-write and the file ends in half a command that was never acknowledged, so recovery cuts it off. BGREWRITEAOF rewrites history as a compact log: one command per key, collections in batches of 64.</p>
       </header>
 
       <div class="aof">
@@ -209,9 +231,9 @@
         <div class="aof__panel">
           <fieldset class="aof__policy">
             <legend class="mono k">appendfsync</legend>
-            <label><input type="radio" name="fsync" value="always"> always <small>fsync before every reply</small></label>
-            <label><input type="radio" name="fsync" value="everysec" checked> everysec <small>background thread, ≤1s lost</small></label>
-            <label><input type="radio" name="fsync" value="no"> no <small>the OS decides</small></label>
+            <label><input type="radio" name="fsync" value="always"> always <small>fsync before each batch of replies</small></label>
+            <label><input type="radio" name="fsync" value="everysec" checked> everysec <small>background thread, about 1 s at risk</small></label>
+            <label><input type="radio" name="fsync" value="no"> no <small>the OS decides (sped up here)</small></label>
           </fieldset>
           <div class="aof__buttons">
             <button class="btn btn--ink" id="aofWrite" type="button">Write traffic</button>
@@ -227,6 +249,7 @@
           <p class="mono aof__msg" id="aofMsg">Server running. Send some writes.</p>
         </div>
       </div>
+      <p class="note mono">"Pull the plug" means power loss or an OS crash. If only the ElZer0 process dies, nothing that reached <code>write()</code> is lost under any policy: it's already in the kernel's page cache. "always" fsyncs once per event-loop iteration (group commit), before that iteration's replies go out.</p>
     </section>
 
     <!-- ============================================================== numbers -->
@@ -234,17 +257,38 @@
       <header class="sec__head">
         <p class="sec__no mono">06 / NUMBERS</p>
         <h2 class="sec__title" data-resp-decode>Measured, not guessed.</h2>
-        <p class="sec__kicker">Pipeline depth 16, 50 clients, 5M requests per test. Real Redis 7.4 and ElZer0 ran in Docker on the same network. Then Java Flight Recorder found the hot spots: a backlog memmove that ate 33% of the loop's CPU, an allocation on every command lookup, and a fresh ByteBuffer on every read.</p>
+        <p class="sec__kicker">Real Redis 7.4 and ElZer0 measured with <code>redis-benchmark</code> on the same machine, the same Docker network and the same settings. Toggle pipelining to see the difference between a network-bound and a CPU-bound server. Java Flight Recorder found the hot spots behind "before / after": a backlog memmove that ate 33% of the loop's CPU, an allocation on every command lookup, and a fresh ByteBuffer on every read and write.</p>
       </header>
 
-      <div class="bench" id="bench" role="table" aria-label="Requests per second, pipelined">
-        <div class="bench__legend mono" role="row">
+      <div class="bench-ctl" role="group" aria-label="Benchmark view">
+        <button type="button" class="seg mono" data-view="p16" aria-pressed="true">Pipelined ×16</button>
+        <button type="button" class="seg mono" data-view="p1" aria-pressed="false">No pipelining</button>
+        <button type="button" class="seg mono" data-view="profile" aria-pressed="false">Before / after profiling</button>
+      </div>
+      <p class="bench__caption mono" id="benchCaption" aria-live="polite"></p>
+
+      <div class="bench" id="bench" role="table" aria-label="Requests per second">
+        <div class="bench__legend mono" role="row" id="benchLegend">
           <span role="columnheader"><i class="sw sw--redis"></i>Redis 7.4</span>
-          <span role="columnheader"><i class="sw sw--before"></i>ElZer0 before profiling</span>
-          <span role="columnheader"><i class="sw sw--after"></i>ElZer0 after</span>
+          <span role="columnheader"><i class="sw sw--after"></i>ElZer0</span>
         </div>
       </div>
-      <p class="note note--paper mono">Honest footnote: higher than Redis here does <b>not</b> mean faster than Redis. Redis does per-command bookkeeping ElZer0 skips (stats, keyspace notifications, LRU clock, ACLs), and the JVM's GC frees memory on other cores. Unpipelined, both hit the same ~120k req/s network ceiling.</p>
+
+      <div class="lat">
+        <p class="mono k">Latency, ms (lower is better) · p50 / p99 per request, as reported by redis-benchmark</p>
+        <div class="lat__scroll"><table class="lat__table mono" id="latTable"></table></div>
+      </div>
+
+      <details class="method">
+        <summary class="mono">Methodology, hardware and raw data</summary>
+        <dl class="method__list mono" id="methodList"></dl>
+        <ul class="method__links mono">
+          <li><a href="https://github.com/ManishAdithya/ElZer0/tree/main/bench/results">Raw CSV results (bench/results) ↗</a></li>
+          <li><a href="https://github.com/ManishAdithya/ElZer0/blob/main/scripts/benchmark.sh">Benchmark script (scripts/benchmark.sh) ↗</a></li>
+          <li><a href="https://github.com/ManishAdithya/ElZer0#benchmarks">README: full tables and caveats ↗</a></li>
+        </ul>
+      </details>
+      <p class="note note--paper mono">Honest footnote: higher than Redis here does <b>not</b> mean faster than Redis. Redis does per-command bookkeeping ElZer0 skips (detailed stats, keyspace notifications, LRU/LFU clock, ACLs, memory accounting), and the JVM's garbage collector frees memory on other cores while Redis frees it on its main thread. One machine, one run per configuration, a virtualized network: read the relative numbers, not the absolute ones.</p>
     </section>
 
     <!-- ============================================================== architecture -->
@@ -256,9 +300,83 @@
       <div class="anatomy">
         <article class="part"><p class="part__pkg mono">server/</p><h3>The loop</h3><p>One <code>Selector</code>. Reads 16 KB at a time, flushes the AOF, then every reply. Stops reading clients that don't read their replies; drops ones past their buffer limits.</p><p class="part__file mono">RedisServer · Client · BlockingManager · PubSub</p></article>
         <article class="part"><p class="part__pkg mono">protocol/</p><h3>The wire</h3><p>A resumable RESP2 state machine. Inline commands, pipelining, binary-safe, hard limits on every length.</p><p class="part__file mono">RespParser · RespWriter · ByteBuf</p></article>
-        <article class="part"><p class="part__pkg mono">command/</p><h3>The verbs</h3><p>A <code>Command</code> interface, an allocation-free case-insensitive registry, Redis's exact error strings.</p><p class="part__file mono">Strings · Keys · Lists · Hashes · Sets · Tx</p></article>
-        <article class="part"><p class="part__pkg mono">store/</p><h3>The memory</h3><p>Binary-safe <code>ByteString</code> keys, an expire table with O(1) random sampling, and immutable values.</p><p class="part__file mono">Database · ExpireTable · GlobMatcher</p></article>
+        <article class="part"><p class="part__pkg mono">command/</p><h3>The verbs</h3><p>A <code>Command</code> interface, an allocation-free case-insensitive registry, and error strings that match Redis's.</p><p class="part__file mono">Strings · Keys · Lists · Hashes · Sets · Pub/Sub · Tx · Server</p></article>
+        <article class="part"><p class="part__pkg mono">store/</p><h3>The memory</h3><p>Binary-safe <code>ByteString</code> keys, an expire table with O(1) random sampling, and string values that are never mutated in place.</p><p class="part__file mono">Database · ExpireTable · GlobMatcher</p></article>
         <article class="part"><p class="part__pkg mono">persistence/</p><h3>The record</h3><p>Group-committed AOF with three fsync policies, torn-tail recovery, and a rewrite without <code>fork()</code>.</p><p class="part__file mono">AppendOnlyFile · AofLoader · AofRewriter</p></article>
+      </div>
+
+      <div class="archmap">
+        <p class="mono k">How a request flows · hover or focus a box, open it to read the Java source</p>
+        <div class="archmap__wrap">
+          <div class="archmap__scroll"><svg class="archmap__svg" id="archSvg" viewBox="0 0 1000 540" role="group" aria-label="Architecture diagram: components of the Java server and how they connect"></svg></div>
+          <aside class="archmap__info" id="archInfo" aria-live="polite">
+            <p class="part__pkg mono" id="archPkg">server/</p>
+            <h3 id="archName">Pick a component</h3>
+            <p id="archDesc">Each box is a class in the Java server. The arrows follow one command: bytes in, through the selector and parser, into the dispatcher, out to the data structures and the AOF, and back as a reply.</p>
+            <a class="btn btn--ink" id="archLink" href="https://github.com/ManishAdithya/ElZer0/tree/main/src/main/java/io/github/manishadithya/redis">Browse the source ↗</a>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================== reference -->
+    <section class="sec sec--ink" id="reference">
+      <header class="sec__head">
+        <p class="sec__no mono">08 / REFERENCE</p>
+        <h2 class="sec__title" data-resp-decode>Every command, checked.</h2>
+        <p class="sec__kicker">All 58 commands the Java server registers, with syntax, behavior, return value and time complexity, checked against its source. Examples marked RUN go to the browser simulation in 01; the ones marked JAVA ONLY need the real server.</p>
+      </header>
+      <div class="cref">
+        <div class="cref__bar">
+          <label class="mono" for="crefSearch">search</label>
+          <input id="crefSearch" class="cref__search mono" type="search" placeholder="e.g. expire, O(1), list, ttl" autocomplete="off" spellcheck="false">
+          <p class="mono cref__count" id="crefCount" aria-live="polite"></p>
+        </div>
+        <div class="cref__list" id="crefList"></div>
+      </div>
+    </section>
+
+    <!-- ============================================================== limits -->
+    <section class="sec" id="limits">
+      <header class="sec__head">
+        <p class="sec__no mono">09 / TRADE-OFFS</p>
+        <h2 class="sec__title" data-resp-decode>What it doesn't do.</h2>
+        <p class="sec__kicker">ElZer0 is a learning project that implements Redis's core ideas faithfully, not a drop-in replacement. These are the limits of the design, and the features that don't exist yet.</p>
+      </header>
+      <div class="trades">
+        <article class="trade"><p class="part__pkg mono">execution</p><h3>One thread is a choice</h3><p>Commands never need locks and are atomic for free. The price: every command runs on one core, and a slow one stalls every client. <code>KEYS *</code>, <code>FLUSHALL</code>, or <code>LRANGE</code>/<code>HGETALL</code>/<code>SMEMBERS</code> on a huge collection block everyone for as long as they take. Only the everysec fsync and the AOF rewrite run on other threads.</p></article>
+        <article class="trade"><p class="part__pkg mono">memory</p><h3>Java objects, no cap</h3><p>Every key costs a <code>ByteString</code>, a <code>byte[]</code>, a <code>HashMap</code> entry and object headers: several times more than Redis's compact encodings. There is no <code>maxmemory</code> and no eviction, so a full heap ends in <code>OutOfMemoryError</code>. Client buffers are bounded (backpressure, output and query limits); the dataset is not.</p></article>
+        <article class="trade"><p class="part__pkg mono">garbage collection</p><h3>Pauses you don't control</h3><p>Freed values are reclaimed by the JVM's GC on other cores, which helps throughput but adds pauses that show up in tail latency. Heap size is fixed by <code>-Xmx</code>. Redis frees memory immediately on its own thread and has no such pauses.</p></article>
+        <article class="trade"><p class="part__pkg mono">persistence</p><h3>AOF only, off by default</h3><p>No RDB snapshots. <code>always</code> trades throughput for durability; <code>everysec</code> can lose about a second of writes on power loss; <code>no</code> leaves it to the OS. Without <code>fork()</code>, a rewrite copies every list, hash and set on the event-loop thread first: a pause proportional to the data, and briefly double the memory for collections.</p></article>
+      </div>
+      <div class="scope">
+        <div class="scope__col">
+          <p class="mono k">Implemented</p>
+          <ul class="mono">
+            <li>RESP2, inline commands, pipelining</li>
+            <li>Strings, lists, hashes, sets: 58 commands</li>
+            <li>TTLs with lazy + active expiry</li>
+            <li>AOF: 3 fsync policies, torn-tail recovery, BGREWRITEAOF, auto-rewrite</li>
+            <li>Pub/sub with channels and patterns</li>
+            <li>BLPOP / BRPOP with timeouts</li>
+            <li>MULTI / EXEC / DISCARD</li>
+            <li>AUTH (requirepass), protected mode, loopback default</li>
+            <li>Backpressure, output/query buffer limits, maxclients</li>
+          </ul>
+        </div>
+        <div class="scope__col">
+          <p class="mono k">Not implemented · roadmap</p>
+          <ul class="mono">
+            <li>Replication, RDB snapshots, cluster, sentinel</li>
+            <li>maxmemory and LRU/LFU eviction</li>
+            <li>Sorted sets, streams, bitmaps, HyperLogLog, geo</li>
+            <li>WATCH, SCAN, Lua scripts and functions</li>
+            <li>RESP3 / HELLO, CLIENT, OBJECT, MEMORY, SLOWLOG, CONFIG SET</li>
+            <li>TLS, ACL users, AUTH rate limiting</li>
+            <li>Multiple databases (only SELECT 0)</li>
+            <li>Many commands in the supported types: APPEND, LINDEX, LREM, HINCRBY, SINTER, RENAME…</li>
+          </ul>
+        </div>
       </div>
     </section>
 
@@ -266,15 +384,26 @@
     <section class="sec sec--ink run" id="run">
       <h2 class="run__title" data-resp-decode>Run it.</h2>
       <div class="run__cmds">
-        <div class="cmd"><code>git clone https://github.com/ManishAdithya/ElZer0 &amp;&amp; cd ElZer0</code><button class="copy" type="button">copy</button></div>
-        <div class="cmd"><code>mvn package &amp;&amp; java -jar target/redis-clone.jar --appendonly yes</code><button class="copy" type="button">copy</button></div>
-        <div class="cmd"><code>docker run -it --rm redis redis-cli -h host.docker.internal</code><button class="copy" type="button">copy</button></div>
+        <p class="mono run__req">Needs <b>JDK 21+</b> and <b>Maven 3.9+</b> (<code>java -version</code>, <code>mvn -version</code>). Docker is optional, for <code>redis-cli</code>.</p>
+        <div class="cmd"><code>git clone https://github.com/ManishAdithya/ElZer0</code><button class="copy" type="button" aria-label="Copy the clone command">copy</button></div>
+        <div class="cmd"><code>cd ElZer0</code><button class="copy" type="button" aria-label="Copy the cd command">copy</button></div>
+        <div class="cmd"><code>mvn package</code><button class="copy" type="button" aria-label="Copy the build command">copy</button></div>
+        <div class="cmd"><code>java -jar target/redis-clone.jar --appendonly yes</code><button class="copy" type="button" aria-label="Copy the run command">copy</button></div>
+        <div class="cmd"><code>docker run -it --rm redis redis-cli -h host.docker.internal</code><button class="copy" type="button" aria-label="Copy the redis-cli command">copy</button></div>
+        <p class="mono run__fine"><code>mvn package</code> runs the unit tests and builds the jar; <code>mvn verify</code> also runs the integration tests. The server listens on 127.0.0.1:6379. On Linux, use <code>docker run -it --rm --network host redis redis-cli</code>. If Windows fails with "Unable to establish loopback connection", add <code>-Djdk.net.unixdomain.tmpdir=.</code> after <code>java</code>.</p>
       </div>
+      <ul class="run__links mono">
+        <li><a href="https://github.com/ManishAdithya/ElZer0">Source on GitHub ↗</a></li>
+        <li><a href="https://github.com/ManishAdithya/ElZer0/tree/main/src/test/java/io/github/manishadithya/redis">Tests (141) ↗</a></li>
+        <li><a href="https://github.com/ManishAdithya/ElZer0/actions/workflows/ci.yml">CI runs ↗</a></li>
+        <li><a href="https://github.com/ManishAdithya/ElZer0/tree/main/bench/results">Benchmark data ↗</a></li>
+        <li><a href="https://github.com/ManishAdithya/ElZer0#readme">README ↗</a></li>
+      </ul>
     </section>
   </main>
 
   <footer class="foot mono">
-    <p>ElZer0 · built by <a href="https://github.com/ManishAdithya">Manish Adithya</a> · this page, like the server, has zero dependencies</p>
+    <p>ElZer0 · built by <a href="https://github.com/ManishAdithya">Manish Adithya</a> · this page, like the server, uses no frameworks or libraries</p>
     <p>Press <kbd>R</kbd> for X-RAY</p>
   </footer>
 
