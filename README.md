@@ -1,4 +1,4 @@
-# redis-clone
+# ElZer0
 
 A Redis-compatible in-memory data store written from scratch in **Java 21**, using only `java.nio`: no Netty, no Spring, no runtime dependencies at all. It speaks the real Redis wire protocol (RESP2), so `redis-cli`, `redis-benchmark` and client libraries like Jedis talk to it unchanged.
 
