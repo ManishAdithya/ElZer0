@@ -30,6 +30,8 @@ public final class CommandRegistry {
     public static CommandRegistry createDefault() {
         CommandRegistry r = new CommandRegistry();
         ConnectionCommands.register(r);
+        StringCommands.register(r);
+        KeyCommands.register(r);
         return r;
     }
 

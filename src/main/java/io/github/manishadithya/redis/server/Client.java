@@ -3,6 +3,7 @@ package io.github.manishadithya.redis.server;
 import io.github.manishadithya.redis.protocol.ByteBuf;
 import io.github.manishadithya.redis.protocol.RespParser;
 import io.github.manishadithya.redis.protocol.RespWriter;
+import io.github.manishadithya.redis.store.Database;
 
 import java.nio.channels.SelectionKey;
 import java.nio.channels.SocketChannel;
@@ -36,6 +37,13 @@ public final class Client {
     boolean closed;
     String addressString = "internal";
 
+    /**
+     * What to write to the AOF for the command being executed. The dispatcher sets it to the
+     * original arguments before each write command; the command may replace it (e.g. EXPIRE
+     * rewrites itself as PEXPIREAT with an absolute time) or clear it (no-op writes).
+     */
+    byte[][] propagate;
+
     Client(long id, SocketChannel channel, RedisServer server) {
         this.id = id;
         this.channel = channel;
@@ -48,6 +56,20 @@ public final class Client {
 
     public RedisServer server() {
         return server;
+    }
+
+    public Database db() {
+        return server.db();
+    }
+
+    /** Log {@code args} to the AOF instead of the command as received. */
+    public void propagateAs(byte[][] args) {
+        propagate = args;
+    }
+
+    /** The command did not change anything: don't log it to the AOF. */
+    public void suppressPropagation() {
+        propagate = null;
     }
 
     public boolean isSubscribed() {

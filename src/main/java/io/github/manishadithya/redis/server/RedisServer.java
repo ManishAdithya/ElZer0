@@ -1,6 +1,7 @@
 package io.github.manishadithya.redis.server;
 
 import io.github.manishadithya.redis.command.CommandRegistry;
+import io.github.manishadithya.redis.store.Database;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -40,6 +41,7 @@ public final class RedisServer {
 
     private final ServerConfig config;
     private final CommandDispatcher dispatcher;
+    private final Database db = new Database();
     private final ArrayList<Client> pendingWrites = new ArrayList<>();
     private final ArrayList<Client> clients = new ArrayList<>();
 
@@ -100,6 +102,15 @@ public final class RedisServer {
 
     public ServerConfig config() {
         return config;
+    }
+
+    public Database db() {
+        return db;
+    }
+
+    /** Called after every write command that changed the dataset, with what should be logged. */
+    void propagate(byte[][] args) {
+        // Persistence hooks in here.
     }
 
     // ------------------------------------------------------------------ event loop
@@ -269,6 +280,9 @@ public final class RedisServer {
 
     /** Periodic background work ("serverCron" in Redis), runs hz times per second. */
     private void cron() {
+        // Active expiry may use at most 25% of the cron interval (Redis: ACTIVE_EXPIRE_CYCLE_SLOW_TIME_PERC).
+        long budgetNanos = 1_000_000_000L / config.hz() / 4;
+        db.activeExpireCycle(budgetNanos);
         for (Client c : clients) {
             c.in.shrinkIfIdle(1024 * 1024, 4 * 1024);
         }

@@ -3,6 +3,7 @@ package io.github.manishadithya.redis.server;
 import io.github.manishadithya.redis.RedisException;
 import io.github.manishadithya.redis.command.Args;
 import io.github.manishadithya.redis.command.Command;
+import io.github.manishadithya.redis.command.CommandFlag;
 import io.github.manishadithya.redis.command.CommandRegistry;
 import io.github.manishadithya.redis.protocol.ProtocolException;
 
@@ -64,8 +65,13 @@ final class CommandDispatcher {
     }
 
     void call(Client c, Command cmd, byte[][] args) {
+        boolean write = cmd.has(CommandFlag.WRITE);
+        c.propagate = write ? args : null;
         try {
             cmd.execute(c, args);
+            if (write && c.propagate != null) {
+                c.server.propagate(c.propagate);
+            }
         } catch (RedisException e) {
             c.addError(e.getMessage());
         } catch (RuntimeException e) {
