@@ -60,6 +60,11 @@ final class ListCommands {
             }
         }
         c.suppressPropagation();
+        if (c.isExecutingTransaction()) {
+            // Blocking inside a transaction would stall it forever: behave like a timeout.
+            c.addNullArray();
+            return;
+        }
         long deadline = timeoutSec == 0 ? 0 : db.now() + Math.max(1, (long) (timeoutSec * 1000));
         c.server().blocking().block(c, keys, deadline, left);
     }

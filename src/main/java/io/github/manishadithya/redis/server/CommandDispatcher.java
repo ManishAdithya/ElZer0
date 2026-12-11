@@ -7,11 +7,17 @@ import io.github.manishadithya.redis.command.CommandFlag;
 import io.github.manishadithya.redis.command.CommandRegistry;
 import io.github.manishadithya.redis.protocol.ProtocolException;
 
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+
 /**
  * Turns bytes in a client's query buffer into executed commands: parse, look up, validate,
  * execute, and handle errors.
  */
 final class CommandDispatcher {
+
+    private static final byte[][] MULTI = {"MULTI".getBytes(StandardCharsets.US_ASCII)};
+    private static final byte[][] EXEC = {"EXEC".getBytes(StandardCharsets.US_ASCII)};
 
     private final CommandRegistry registry;
 
@@ -55,16 +61,25 @@ final class CommandDispatcher {
     void execute(Client c, byte[][] args) {
         Command cmd = registry.lookup(args[0]);
         if (cmd == null) {
+            flagTransaction(c);
             c.addError(unknownCommand(args));
             return;
         }
         if (!cmd.arityMatches(args.length)) {
+            flagTransaction(c);
             c.addError("ERR wrong number of arguments for '" + cmd.name() + "' command");
             return;
         }
         if (c.isSubscribed() && !cmd.has(CommandFlag.PUBSUB)) {
             c.addError("ERR Can't execute '" + cmd.name()
                     + "': only (P|S)SUBSCRIBE / (P|S)UNSUBSCRIBE / PING / QUIT / RESET are allowed in this context");
+            return;
+        }
+        if (c.inMulti && !cmd.has(CommandFlag.TX_CONTROL)) {
+            // Inside MULTI, commands are only syntax-checked (above) and queued. Nothing runs
+            // until EXEC.
+            c.queued.add(new Client.QueuedCommand(cmd, args));
+            c.addSimple("QUEUED");
             return;
         }
         call(c, cmd, args);
@@ -84,6 +99,12 @@ final class CommandDispatcher {
         try {
             cmd.execute(c, args);
             if (write && c.propagate != null) {
+                if (c.executingTransaction && !c.transactionPropagated) {
+                    // Wrap the transaction's writes in MULTI/EXEC in the AOF too, so a replay
+                    // (or a crash in the middle of writing them) keeps them all-or-nothing.
+                    c.server.propagate(MULTI);
+                    c.transactionPropagated = true;
+                }
                 c.server.propagate(c.propagate);
             }
         } catch (RedisException e) {
@@ -92,6 +113,39 @@ final class CommandDispatcher {
             // A bug in a command must not take down the whole server (and every other client).
             Log.warn("Unexpected error executing '%s': %s", cmd.name(), e);
             c.addError("ERR internal error: " + e.getClass().getSimpleName());
+        }
+    }
+
+    /**
+     * EXEC: runs every queued command back to back. Since the whole server is single-threaded,
+     * no other client's command can run in between: that's the isolation guarantee, for free,
+     * with no locks. Note there is no rollback: if one command fails at runtime (say WRONGTYPE),
+     * its error becomes one element of the reply array and the others still apply, exactly as
+     * in Redis.
+     */
+    void exec(Client c) {
+        List<Client.QueuedCommand> commands = c.queued;
+        c.discardMulti();
+        c.addArrayHeader(commands.size());
+        c.executingTransaction = true;
+        c.transactionPropagated = false;
+        try {
+            for (Client.QueuedCommand q : commands) {
+                call(c, q.command(), q.args());
+            }
+        } finally {
+            c.executingTransaction = false;
+            if (c.transactionPropagated) {
+                c.server.propagate(EXEC);
+                c.transactionPropagated = false;
+            }
+        }
+    }
+
+    /** An error while queueing makes the whole transaction fail at EXEC (EXECABORT). */
+    private static void flagTransaction(Client c) {
+        if (c.inMulti) {
+            c.multiDirty = true;
         }
     }
 

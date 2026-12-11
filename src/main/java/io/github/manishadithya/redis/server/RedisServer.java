@@ -183,6 +183,11 @@ public final class RedisServer {
         }
     }
 
+    /** EXEC for the given client (the dispatcher owns command execution). */
+    public void execTransaction(Client c) {
+        dispatcher.exec(c);
+    }
+
     /** BGREWRITEAOF: snapshot on the loop thread, serialize on the rewrite thread. */
     public void startAofRewrite() {
         if (aof == null) {

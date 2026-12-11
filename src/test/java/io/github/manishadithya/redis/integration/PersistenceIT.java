@@ -213,6 +213,27 @@ class PersistenceIT {
         }
     }
 
+    @Test
+    void transactionsAreWrappedInMultiExecInTheAof() throws Exception {
+        try (Jedis j = start(FsyncPolicy.ALWAYS)) {
+            redis.clients.jedis.Transaction t = j.multi();
+            t.set("a", "1");
+            t.get("a");
+            t.incr("n");
+            t.exec();
+        }
+        server.stop();
+        String content = Files.readString(aofFile(), StandardCharsets.UTF_8);
+        assertEquals("*1\r\n$5\r\nMULTI\r\n"
+                + "*3\r\n$3\r\nSET\r\n$1\r\na\r\n$1\r\n1\r\n"
+                + "*2\r\n$4\r\nINCR\r\n$1\r\nn\r\n"
+                + "*1\r\n$4\r\nEXEC\r\n", content);
+        try (Jedis j = start(FsyncPolicy.ALWAYS)) {
+            assertEquals("1", j.get("a"));
+            assertEquals("1", j.get("n"));
+        }
+    }
+
     private static void waitForRewrite(Jedis j) throws InterruptedException {
         long deadline = System.currentTimeMillis() + 10_000;
         while (System.currentTimeMillis() < deadline) {

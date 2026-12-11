@@ -10,6 +10,7 @@ import io.github.manishadithya.redis.store.ByteString;
 import java.nio.channels.SelectionKey;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
@@ -58,6 +59,16 @@ public final class Client {
     long blockDeadline; // absolute ms, 0 = no timeout
     boolean blockLeft;
 
+    // ---- MULTI/EXEC state
+    record QueuedCommand(io.github.manishadithya.redis.command.Command command, byte[][] args) {
+    }
+
+    boolean inMulti;
+    boolean multiDirty;               // a command failed to queue: EXEC must abort
+    ArrayList<QueuedCommand> queued;
+    boolean executingTransaction;     // inside EXEC right now
+    boolean transactionPropagated;    // MULTI already written to the AOF for this EXEC
+
     Client(long id, SocketChannel channel, RedisServer server) {
         this.id = id;
         this.channel = channel;
@@ -105,6 +116,31 @@ public final class Client {
 
     public boolean isBlocked() {
         return blockedKeys != null;
+    }
+
+    public boolean isInMulti() {
+        return inMulti;
+    }
+
+    /** True while EXEC is running the queued commands (blocking commands must not block then). */
+    public boolean isExecutingTransaction() {
+        return executingTransaction;
+    }
+
+    public boolean isMultiDirty() {
+        return multiDirty;
+    }
+
+    public void beginMulti() {
+        inMulti = true;
+        multiDirty = false;
+        queued = new ArrayList<>();
+    }
+
+    public void discardMulti() {
+        inMulti = false;
+        multiDirty = false;
+        queued = null;
     }
 
     /** Reply is sent, then the connection is closed (QUIT, protocol errors). */
