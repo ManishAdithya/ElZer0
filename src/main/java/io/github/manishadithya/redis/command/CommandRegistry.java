@@ -32,6 +32,9 @@ public final class CommandRegistry {
         ConnectionCommands.register(r);
         StringCommands.register(r);
         KeyCommands.register(r);
+        ListCommands.register(r);
+        HashCommands.register(r);
+        SetCommands.register(r);
         return r;
     }
 

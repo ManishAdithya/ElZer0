@@ -13,10 +13,11 @@ import java.util.function.LongSupplier;
  * <p>Values are plain Java objects, and the Java type <em>is</em> the Redis type:
  * <pre>
  *   string -> byte[]
- *   list   -> RedisList  (added with the data types)
- *   hash   -> RedisHash
- *   set    -> RedisSet
+ *   list   -> RedisList  (ArrayDeque of byte[])
+ *   hash   -> RedisHash  (HashMap of ByteString -> byte[])
+ *   set    -> RedisSet   (HashSet of ByteString)
  * </pre>
+ * Type checks are just {@code instanceof}; a mismatch throws {@link WrongTypeException}.
  * String values are treated as immutable (every write stores a new array), which matters for
  * the AOF rewrite: a snapshot can share them without copying.
  *
@@ -87,6 +88,82 @@ public final class Database {
             return (byte[]) v;
         }
         throw new WrongTypeException();
+    }
+
+    public RedisList getList(ByteString key) {
+        return typed(key, RedisList.class);
+    }
+
+    public RedisHash getHash(ByteString key) {
+        return typed(key, RedisHash.class);
+    }
+
+    public RedisSet getSet(ByteString key) {
+        return typed(key, RedisSet.class);
+    }
+
+    public RedisList getOrCreateList(ByteString key) {
+        RedisList list = getList(key);
+        if (list == null) {
+            list = new RedisList();
+            dict.put(key, list);
+        }
+        return list;
+    }
+
+    public RedisHash getOrCreateHash(ByteString key) {
+        RedisHash hash = getHash(key);
+        if (hash == null) {
+            hash = new RedisHash();
+            dict.put(key, hash);
+        }
+        return hash;
+    }
+
+    public RedisSet getOrCreateSet(ByteString key) {
+        RedisSet set = getSet(key);
+        if (set == null) {
+            set = new RedisSet();
+            dict.put(key, set);
+        }
+        return set;
+    }
+
+    /** Value of the given type, null if the key is missing, WRONGTYPE if it holds another type. */
+    private <T> T typed(ByteString key, Class<T> type) {
+        Object v = get(key);
+        if (v == null) {
+            return null;
+        }
+        if (type.isInstance(v)) {
+            return type.cast(v);
+        }
+        throw new WrongTypeException();
+    }
+
+    /** Redis never stores empty containers: popping/removing the last element deletes the key. */
+    public void deleteIfEmpty(ByteString key, java.util.Collection<?> container) {
+        if (container.isEmpty()) {
+            removeKey(key);
+        }
+    }
+
+    public void deleteIfEmpty(ByteString key, Map<?, ?> container) {
+        if (container.isEmpty()) {
+            removeKey(key);
+        }
+    }
+
+    /** The name TYPE reports for a stored value. */
+    public static String typeName(Object value) {
+        return switch (value) {
+            case null -> "none";
+            case byte[] b -> "string";
+            case RedisList l -> "list";
+            case RedisHash h -> "hash";
+            case RedisSet s -> "set";
+            default -> throw new IllegalStateException("unknown value type " + value.getClass());
+        };
     }
 
     /** Lazy expiry: deletes the key if its deadline has passed. Returns true if it did. */

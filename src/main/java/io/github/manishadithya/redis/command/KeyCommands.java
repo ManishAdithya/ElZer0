@@ -48,6 +48,8 @@ final class KeyCommands {
             }
         });
 
+        r.register("type", 2, (c, a) -> c.addSimple(Database.typeName(c.db().get(key(a[1])))));
+
         r.register("dbsize", 1, (c, a) -> c.addInteger(c.db().size()));
 
         r.register("flushall", -1, (c, a) -> {
