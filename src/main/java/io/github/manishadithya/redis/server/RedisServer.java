@@ -1,0 +1,312 @@
+package io.github.manishadithya.redis.server;
+
+import io.github.manishadithya.redis.command.CommandRegistry;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.StandardSocketOptions;
+import java.nio.ByteBuffer;
+import java.nio.channels.ClosedSelectorException;
+import java.nio.channels.SelectionKey;
+import java.nio.channels.Selector;
+import java.nio.channels.ServerSocketChannel;
+import java.nio.channels.SocketChannel;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.concurrent.CountDownLatch;
+
+/**
+ * The server: one thread, one {@link Selector}, many connections.
+ *
+ * <h2>Why single-threaded?</h2>
+ * Like Redis, all commands run on one event-loop thread. Every command therefore sees the
+ * dataset atomically, with no locks and no lock contention, and the code stays simple.
+ * Redis's bottleneck is usually the network and memory, not the CPU, and each command is
+ * microseconds of work. The cost: one slow command (KEYS on a huge dataset) stalls everyone,
+ * and one process only uses one core.
+ *
+ * <h2>One loop iteration</h2>
+ * <pre>
+ *   beforeSleep()  - flush replies (and the AOF) produced by the previous iteration
+ *   select(t)      - sleep until a socket is ready or the next timer is due
+ *   handle events  - accept new connections, read and execute commands, finish partial writes
+ *   cron()         - every 1000/hz ms: periodic background jobs
+ * </pre>
+ */
+public final class RedisServer {
+
+    /** Bytes requested from the kernel per read. Redis uses the same 16 KB (PROTO_IOBUF_LEN). */
+    private static final int READ_CHUNK = 16 * 1024;
+
+    private final ServerConfig config;
+    private final CommandDispatcher dispatcher;
+    private final ArrayList<Client> pendingWrites = new ArrayList<>();
+    private final ArrayList<Client> clients = new ArrayList<>();
+
+    private Selector selector;
+    private ServerSocketChannel serverChannel;
+    private Thread loopThread;
+    private volatile boolean running;
+    private final CountDownLatch terminated = new CountDownLatch(1);
+    private long nextClientId = 1;
+    private int boundPort;
+
+    public RedisServer(ServerConfig config) {
+        this.config = config;
+        this.dispatcher = new CommandDispatcher(CommandRegistry.createDefault());
+    }
+
+    // ------------------------------------------------------------------ lifecycle
+
+    /** Binds the port and starts the event loop on its own thread. Returns once the port is bound. */
+    public synchronized void start() throws IOException {
+        if (running) {
+            throw new IllegalStateException("already started");
+        }
+        selector = Selector.open();
+        serverChannel = ServerSocketChannel.open();
+        serverChannel.setOption(StandardSocketOptions.SO_REUSEADDR, true);
+        serverChannel.bind(new InetSocketAddress(config.bind(), config.port()), 511);
+        serverChannel.configureBlocking(false);
+        serverChannel.register(selector, SelectionKey.OP_ACCEPT);
+        boundPort = ((InetSocketAddress) serverChannel.getLocalAddress()).getPort();
+        running = true;
+        loopThread = new Thread(this::eventLoop, "event-loop");
+        loopThread.start();
+        Log.info("Ready to accept connections tcp on %s:%d", config.bind(), boundPort);
+    }
+
+    /** Stops the loop and waits for it to finish shutting down. Safe to call from any thread, more than once. */
+    public void stop() {
+        if (!running) {
+            return;
+        }
+        running = false;
+        selector.wakeup();
+        awaitTermination();
+    }
+
+    public void awaitTermination() {
+        try {
+            terminated.await();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    public int port() {
+        return boundPort;
+    }
+
+    public ServerConfig config() {
+        return config;
+    }
+
+    // ------------------------------------------------------------------ event loop
+
+    private void eventLoop() {
+        long cronIntervalMs = 1000L / config.hz();
+        long nextCron = System.currentTimeMillis() + cronIntervalMs;
+        try {
+            while (running) {
+                beforeSleep();
+                long timeout = Math.max(1, nextCron - System.currentTimeMillis());
+                selector.select(timeout);
+                Iterator<SelectionKey> it = selector.selectedKeys().iterator();
+                while (it.hasNext()) {
+                    SelectionKey key = it.next();
+                    it.remove();
+                    handleKey(key);
+                }
+                long now = System.currentTimeMillis();
+                if (now >= nextCron) {
+                    cron();
+                    nextCron = now + cronIntervalMs;
+                }
+            }
+        } catch (IOException | ClosedSelectorException e) {
+            if (running) {
+                Log.warn("Event loop failed: %s", e);
+            }
+        } finally {
+            shutdown();
+            terminated.countDown();
+        }
+    }
+
+    private void handleKey(SelectionKey key) {
+        if (!key.isValid()) {
+            return;
+        }
+        if (key.isAcceptable()) {
+            acceptAll();
+            return;
+        }
+        Client c = (Client) key.attachment();
+        try {
+            if (key.isReadable()) {
+                handleRead(c);
+            }
+            if (!c.closed && key.isValid() && key.isWritable()) {
+                writeToClient(c);
+            }
+        } catch (IOException e) {
+            // Connection reset by peer and friends: just drop the client.
+            closeClient(c);
+        }
+    }
+
+    private void acceptAll() {
+        while (true) {
+            SocketChannel ch;
+            try {
+                ch = serverChannel.accept();
+                if (ch == null) {
+                    return; // no more pending connections
+                }
+                ch.configureBlocking(false);
+                // Replies are small and latency matters more than packet count: disable Nagle.
+                ch.setOption(StandardSocketOptions.TCP_NODELAY, true);
+            } catch (IOException e) {
+                Log.warn("Accept failed: %s", e.getMessage());
+                return;
+            }
+            Client c = new Client(nextClientId++, ch, this);
+            try {
+                c.addressString = String.valueOf(ch.getRemoteAddress());
+                c.selectionKey = ch.register(selector, SelectionKey.OP_READ, c);
+            } catch (IOException e) {
+                closeQuietly(ch);
+                continue;
+            }
+            clients.add(c);
+        }
+    }
+
+    /**
+     * Reads once from the socket into the client's query buffer and executes every complete
+     * command found there.
+     *
+     * <p>Bytes go straight into the client's own buffer (no intermediate copy). We read once
+     * per readiness event rather than looping until EAGAIN: if more data is waiting, the
+     * selector reports the socket ready again on the next iteration, and meanwhile other
+     * clients get their turn, so one fast writer cannot starve the rest (fairness).
+     */
+    private void handleRead(Client c) throws IOException {
+        c.in.ensureWritable(READ_CHUNK);
+        int n = c.channel.read(ByteBuffer.wrap(c.in.array(), c.in.writeIndex(), c.in.writableBytes()));
+        if (n < 0) {
+            closeClient(c); // orderly shutdown by the peer
+            return;
+        }
+        if (n == 0) {
+            return;
+        }
+        c.in.advanceWriter(n);
+        dispatcher.processInput(c);
+    }
+
+    void addPendingWrite(Client c) {
+        pendingWrites.add(c);
+    }
+
+    /**
+     * Runs right before the loop blocks in select(). Flushes every client that has replies
+     * waiting. Most replies fit in the socket's send buffer and are written here directly,
+     * without ever registering interest in OP_WRITE (that would cost an extra select round-trip).
+     */
+    private void beforeSleep() {
+        if (pendingWrites.isEmpty()) {
+            return;
+        }
+        // Index loop: writing may close clients, but never adds to pendingWrites.
+        for (int i = 0; i < pendingWrites.size(); i++) {
+            Client c = pendingWrites.get(i);
+            c.pendingWrite = false;
+            if (c.closed) {
+                continue;
+            }
+            try {
+                writeToClient(c);
+            } catch (IOException e) {
+                closeClient(c);
+            }
+        }
+        pendingWrites.clear();
+    }
+
+    /**
+     * Writes as much of the reply buffer as the kernel accepts. If the socket's send buffer is
+     * full (slow reader, or a huge reply), we keep the rest and ask the selector to tell us
+     * when the socket is writable again (OP_WRITE). Once drained, we stop watching OP_WRITE,
+     * otherwise select() would return immediately forever (a writable socket is almost always
+     * writable) and the loop would spin at 100% CPU.
+     */
+    private void writeToClient(Client c) throws IOException {
+        while (c.out.isReadable()) {
+            int n = c.channel.write(ByteBuffer.wrap(c.out.array(), c.out.readIndex(), c.out.readableBytes()));
+            if (n == 0) {
+                break; // kernel send buffer is full
+            }
+            c.out.advanceReader(n);
+        }
+        SelectionKey key = c.selectionKey;
+        if (c.out.isReadable()) {
+            if ((key.interestOps() & SelectionKey.OP_WRITE) == 0) {
+                key.interestOps(key.interestOps() | SelectionKey.OP_WRITE);
+            }
+        } else {
+            if ((key.interestOps() & SelectionKey.OP_WRITE) != 0) {
+                key.interestOps(key.interestOps() & ~SelectionKey.OP_WRITE);
+            }
+            if (c.closeAfterReply) {
+                closeClient(c);
+                return;
+            }
+            c.out.shrinkIfIdle(1024 * 1024, 4 * 1024);
+        }
+    }
+
+    /** Periodic background work ("serverCron" in Redis), runs hz times per second. */
+    private void cron() {
+        for (Client c : clients) {
+            c.in.shrinkIfIdle(1024 * 1024, 4 * 1024);
+        }
+    }
+
+    void closeClient(Client c) {
+        if (c.closed) {
+            return;
+        }
+        c.closed = true;
+        clients.remove(c);
+        if (c.selectionKey != null) {
+            c.selectionKey.cancel();
+        }
+        closeQuietly(c.channel);
+    }
+
+    private void shutdown() {
+        Log.info("Shutting down");
+        for (Client c : new ArrayList<>(clients)) {
+            closeClient(c);
+        }
+        closeQuietly(serverChannel);
+        try {
+            selector.close();
+        } catch (IOException ignored) {
+            // nothing useful to do
+        }
+    }
+
+    private static void closeQuietly(java.io.Closeable c) {
+        if (c == null) {
+            return;
+        }
+        try {
+            c.close();
+        } catch (IOException ignored) {
+            // nothing useful to do
+        }
+    }
+}

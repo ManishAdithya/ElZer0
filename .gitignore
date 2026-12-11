@@ -1,0 +1,7 @@
+target/
+*.aof
+*.aof.tmp
+*.iml
+.idea/
+.vscode/
+.claude/
