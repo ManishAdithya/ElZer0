@@ -85,7 +85,9 @@ final class ServerCommands {
         }
         if (all || section.equals("clients")) {
             sb.append("# Clients\r\n")
-                    .append("connected_clients:").append(s.connectedClients()).append("\r\n\r\n");
+                    .append("connected_clients:").append(s.connectedClients()).append("\r\n")
+                    .append("blocked_clients:").append(s.blocking().blockedClientCount()).append("\r\n")
+                    .append("pubsub_channels:").append(s.pubSub().channelCount()).append("\r\n\r\n");
         }
         if (all || section.equals("persistence")) {
             AppendOnlyFile aof = s.aof();

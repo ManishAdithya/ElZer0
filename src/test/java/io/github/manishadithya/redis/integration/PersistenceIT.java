@@ -194,6 +194,25 @@ class PersistenceIT {
         }
     }
 
+    @Test
+    void servedBlpopIsLoggedAsPop() throws Exception {
+        try (Jedis j = start(FsyncPolicy.ALWAYS)) {
+            java.util.concurrent.CompletableFuture<List<String>> waiter = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                try (Jedis w = new Jedis("127.0.0.1", server.port(), 5000)) {
+                    return w.blpop(0, "q");
+                }
+            });
+            while (!j.info("clients").contains("blocked_clients:1")) {
+                Thread.sleep(5);
+            }
+            j.rpush("q", "job", "left-over");
+            assertEquals(List.of("q", "job"), waiter.get(5, java.util.concurrent.TimeUnit.SECONDS));
+        }
+        try (Jedis j = start(FsyncPolicy.ALWAYS)) {
+            assertEquals(List.of("left-over"), j.lrange("q", 0, -1), "the pop handed to the waiter is replayed");
+        }
+    }
+
     private static void waitForRewrite(Jedis j) throws InterruptedException {
         long deadline = System.currentTimeMillis() + 10_000;
         while (System.currentTimeMillis() < deadline) {

@@ -29,7 +29,8 @@ final class CommandDispatcher {
      * partial command stays in the buffer (and in the parser's state) until more bytes arrive.
      */
     void processInput(Client c) {
-        while (!c.closed && !c.closeAfterReply && c.in.isReadable()) {
+        // A blocked client's remaining input waits in its buffer until BLPOP is served or times out.
+        while (!c.closed && !c.closeAfterReply && !c.isBlocked() && c.in.isReadable()) {
             byte[][] args;
             try {
                 args = c.parser.parseCommand(c.in);
@@ -61,7 +62,14 @@ final class CommandDispatcher {
             c.addError("ERR wrong number of arguments for '" + cmd.name() + "' command");
             return;
         }
+        if (c.isSubscribed() && !cmd.has(CommandFlag.PUBSUB)) {
+            c.addError("ERR Can't execute '" + cmd.name()
+                    + "': only (P|S)SUBSCRIBE / (P|S)UNSUBSCRIBE / PING / QUIT / RESET are allowed in this context");
+            return;
+        }
         call(c, cmd, args);
+        // Only now, with the command fully done, wake clients blocked on keys it pushed to.
+        c.server.blocking().handleReadyKeys();
     }
 
     void call(Client c, Command cmd, byte[][] args) {

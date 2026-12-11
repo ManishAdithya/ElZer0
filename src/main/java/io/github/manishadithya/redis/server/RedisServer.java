@@ -44,6 +44,8 @@ public final class RedisServer {
     private final ServerConfig config;
     private final CommandDispatcher dispatcher;
     private final Database db = new Database();
+    private final PubSub pubSub = new PubSub();
+    private final BlockingManager blocking = new BlockingManager(this);
     private final ArrayList<Client> pendingWrites = new ArrayList<>();
     private final ArrayList<Client> clients = new ArrayList<>();
 
@@ -124,6 +126,14 @@ public final class RedisServer {
         return aof;
     }
 
+    public PubSub pubSub() {
+        return pubSub;
+    }
+
+    public BlockingManager blocking() {
+        return blocking;
+    }
+
     public int connectedClients() {
         return clients.size();
     }
@@ -192,7 +202,9 @@ public final class RedisServer {
         try {
             while (running) {
                 beforeSleep();
-                long timeout = Math.max(1, nextCron - System.currentTimeMillis());
+                // Sleep until the next cron tick or the earliest BLPOP timeout, whichever is first.
+                long wakeAt = Math.min(nextCron, blocking.nextDeadline());
+                long timeout = Math.max(1, wakeAt - System.currentTimeMillis());
                 selector.select(timeout);
                 Iterator<SelectionKey> it = selector.selectedKeys().iterator();
                 while (it.hasNext()) {
@@ -201,6 +213,7 @@ public final class RedisServer {
                     handleKey(key);
                 }
                 long now = System.currentTimeMillis();
+                blocking.expireTimeouts(now);
                 if (now >= nextCron) {
                     cron();
                     nextCron = now + cronIntervalMs;
@@ -299,6 +312,14 @@ public final class RedisServer {
      * without ever registering interest in OP_WRITE (that would cost an extra select round-trip).
      */
     private void beforeSleep() {
+        // Clients that were just unblocked may have more commands pipelined behind their BLPOP.
+        // Running them can unblock others in turn, so drain until nothing is left.
+        Client unblocked;
+        while ((unblocked = blocking.pollUnblocked()) != null) {
+            if (!unblocked.closed) {
+                dispatcher.processInput(unblocked);
+            }
+        }
         // AOF first, replies second: a client must never see +OK for a write that could still
         // be lost because it was only in our memory. (With appendfsync always this fsyncs here.)
         if (aof != null) {
@@ -378,6 +399,8 @@ public final class RedisServer {
         }
         c.closed = true;
         clients.remove(c);
+        pubSub.removeClient(c);
+        blocking.removeClient(c);
         if (c.selectionKey != null) {
             c.selectionKey.cancel();
         }

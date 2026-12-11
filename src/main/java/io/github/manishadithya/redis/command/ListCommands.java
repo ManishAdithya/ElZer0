@@ -27,6 +27,41 @@ final class ListCommands {
             c.addInteger(list == null ? 0 : list.size());
         });
         r.register("lrange", 4, ListCommands::lrange);
+        r.register("blpop", -3, (c, a) -> blockingPop(c, a, true), WRITE);
+        r.register("brpop", -3, (c, a) -> blockingPop(c, a, false), WRITE);
+    }
+
+    /**
+     * BLPOP key [key ...] timeout. If any of the lists has an element, behaves like LPOP on the
+     * first non-empty one. Otherwise the client is parked (see BlockingManager) and no reply is
+     * sent now: the reply comes later, when another client pushes or the timeout fires.
+     */
+    private static void blockingPop(Client c, byte[][] a, boolean left) {
+        double timeoutSec = Args.parseDouble(a[a.length - 1], "ERR timeout is not a float or out of range");
+        if (timeoutSec < 0) {
+            throw new RedisException("ERR timeout is negative");
+        }
+        Database db = c.db();
+        ByteString[] keys = new ByteString[a.length - 2];
+        for (int i = 1; i < a.length - 1; i++) {
+            keys[i - 1] = key(a[i]);
+        }
+        for (ByteString key : keys) {
+            RedisList list = db.getList(key); // WRONGTYPE if it holds something else
+            if (list != null && !list.isEmpty()) {
+                byte[] element = left ? list.pollFirst() : list.pollLast();
+                db.deleteIfEmpty(key, list);
+                c.addArrayHeader(2);
+                c.addBulk(key.bytes());
+                c.addBulk(element);
+                // Replaying "BLPOP" from the AOF could block forever; log what actually happened.
+                c.propagateAs(new byte[][] {Args.bytes(left ? "LPOP" : "RPOP"), key.bytes()});
+                return;
+            }
+        }
+        c.suppressPropagation();
+        long deadline = timeoutSec == 0 ? 0 : db.now() + Math.max(1, (long) (timeoutSec * 1000));
+        c.server().blocking().block(c, keys, deadline, left);
     }
 
     private static void push(Client c, byte[][] a, boolean left) {
@@ -40,6 +75,8 @@ final class ListCommands {
             }
         }
         c.addInteger(list.size());
+        // Wake up BLPOP/BRPOP waiters (served after this command completes).
+        c.server().blocking().signalKeyAsReady(key);
     }
 
     /** LPOP key [count]: without count replies a bulk string, with count an array. */

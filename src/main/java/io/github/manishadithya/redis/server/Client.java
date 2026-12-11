@@ -5,9 +5,14 @@ import io.github.manishadithya.redis.protocol.RespParser;
 import io.github.manishadithya.redis.protocol.RespWriter;
 import io.github.manishadithya.redis.store.Database;
 
+import io.github.manishadithya.redis.store.ByteString;
+
 import java.nio.channels.SelectionKey;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 
 /**
  * Per-connection state. Everything here is touched only by the event-loop thread, so there
@@ -44,6 +49,15 @@ public final class Client {
      */
     byte[][] propagate;
 
+    // ---- pub/sub: non-empty means the connection is in subscribed mode
+    final Set<ByteString> channels = new HashSet<>();
+    final Set<ByteString> patterns = new HashSet<>();
+
+    // ---- BLPOP/BRPOP state, managed by BlockingManager. blockedKeys != null means blocked.
+    ByteString[] blockedKeys;
+    long blockDeadline; // absolute ms, 0 = no timeout
+    boolean blockLeft;
+
     Client(long id, SocketChannel channel, RedisServer server) {
         this.id = id;
         this.channel = channel;
@@ -72,8 +86,25 @@ public final class Client {
         propagate = null;
     }
 
+    /** In RESP2, a client with at least one subscription may only run (P)(UN)SUBSCRIBE, PING and QUIT. */
     public boolean isSubscribed() {
-        return false;
+        return !channels.isEmpty() || !patterns.isEmpty();
+    }
+
+    public int subscriptionCount() {
+        return channels.size() + patterns.size();
+    }
+
+    public Set<ByteString> subscribedChannels() {
+        return Collections.unmodifiableSet(channels);
+    }
+
+    public Set<ByteString> subscribedPatterns() {
+        return Collections.unmodifiableSet(patterns);
+    }
+
+    public boolean isBlocked() {
+        return blockedKeys != null;
     }
 
     /** Reply is sent, then the connection is closed (QUIT, protocol errors). */
