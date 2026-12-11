@@ -25,6 +25,12 @@ public final class Main {
             server.start();
         } catch (java.io.IOException e) {
             Log.warn("Could not start server on port %d: %s", config.port(), e.getMessage());
+            if (String.valueOf(e.getMessage()).contains("loopback connection")) {
+                // On Windows, Selector.open() creates an AF_UNIX socket file in %TEMP%; some
+                // machines block that. Pointing the JDK at another directory fixes it.
+                Log.warn("Windows hint: run with -Djdk.net.unixdomain.tmpdir=. "
+                        + "(the JDK could not create its internal socket in %TEMP%)");
+            }
             System.exit(1);
         }
         server.awaitTermination();
