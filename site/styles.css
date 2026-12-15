@@ -329,19 +329,6 @@ b, strong { font-weight: 600; color: var(--text); }
     animation-timeline: view();
     animation-range: entry 0% cover 42%;
   }
-  .print {
-    animation: print-in linear both;
-    animation-timeline: view();
-    animation-range: entry 0px entry 360px;
-  }
-  .print::after {
-    content: ""; position: absolute; top: 0; bottom: 0; width: 2px; background: var(--accent); transform: translateX(-100%); z-index: 5;
-    box-shadow: 0 0 12px rgba(198, 255, 0, 0.5);
-    animation: print-head linear both;
-    animation-timeline: view();
-    animation-range: entry 0px entry 360px;
-    pointer-events: none;
-  }
   .hero__title {
     animation: hero-squash linear both;
     animation-timeline: scroll(root);
@@ -349,6 +336,16 @@ b, strong { font-weight: 600; color: var(--text); }
   }
 }
 .print { position: relative; }
+/* Blocks are "printed" by a write head sweeping across them. The sweep starts when a block
+   enters the viewport and always runs to the end, so it never stops halfway. */
+.print.is-waiting { clip-path: inset(0 100% 0 0); }
+.print.is-printing { animation: print-in 0.6s cubic-bezier(0.45, 0, 0.25, 1) both; }
+.print.is-printing::after {
+  content: ""; position: absolute; top: 0; bottom: 0; width: 2px; background: var(--accent); transform: translateX(-100%); z-index: 5;
+  box-shadow: 0 0 12px rgba(198, 255, 0, 0.5);
+  animation: print-head 0.6s cubic-bezier(0.45, 0, 0.25, 1) both;
+  pointer-events: none;
+}
 @keyframes wdth-stretch {
   from { transform: scaleX(0.84); letter-spacing: -0.02em; opacity: 0.15; }
   to { transform: scaleX(1); letter-spacing: -0.045em; opacity: 1; }

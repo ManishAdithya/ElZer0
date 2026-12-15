@@ -1506,7 +1506,45 @@ class StepParser {
 /* =====================================================================
    12. Misc: write-head reveal for big blocks, copy buttons
    ===================================================================== */
-$$('.console, .stream, .lab, .blpop, .aof, .anatomy, .bench, .inspector, .archmap, .trades, .scope, .features, .tiles, .cref, .tabs').forEach((el) => el.classList.add('print'));
+{
+  const blocks = $$('.console, .stream, .lab, .blpop, .aof, .anatomy, .bench, .inspector, .archmap, .trades, .scope, .features, .tiles, .cref, .tabs');
+  blocks.forEach((el) => el.classList.add('print'));
+  if (!reduced) {
+    // Hidden until it enters the viewport, then the head sweeps across once, on a timer.
+    const waiting = new Set();
+    const start = (el) => {
+      if (!waiting.delete(el)) return;
+      io.unobserve(el);
+      const r = el.getBoundingClientRect();
+      if (r.bottom < 0) { el.classList.remove('is-waiting'); return; } // jumped past it: just show it
+      el.classList.replace('is-waiting', 'is-printing');
+      const done = (ev) => { // the block's own animation, not its ::after head or a child's
+        if (ev.target !== el || ev.pseudoElement || ev.animationName !== 'print-in') return;
+        el.classList.remove('is-printing');
+        el.removeEventListener('animationend', done);
+      };
+      el.addEventListener('animationend', done);
+    };
+    const io = new IntersectionObserver((entries) => entries.forEach((e) => { if (e.isIntersecting) start(e.target); }),
+      { rootMargin: '0px 0px -60px 0px' });
+    // Belt and braces: a block that is on screen (or scrolled past) must never stay hidden,
+    // even if an observer callback arrives late.
+    const check = () => {
+      if (!waiting.size) { removeEventListener('scroll', check); return; }
+      waiting.forEach((el) => { if (el.getBoundingClientRect().top < innerHeight - 60) start(el); });
+    };
+    blocks.forEach((el) => {
+      // Blocks already above the viewport (e.g. after a reload mid-page) are shown without the sweep.
+      if (el.getBoundingClientRect().bottom < 0) return;
+      el.classList.add('is-waiting');
+      waiting.add(el);
+      io.observe(el);
+    });
+    addEventListener('scroll', check, { passive: true });
+    addEventListener('resize', check, { passive: true });
+    check();
+  }
+}
 $$('.cmd').forEach((c) => {
   const b = $('.copy', c);
   b.addEventListener('click', async () => {
