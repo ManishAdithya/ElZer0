@@ -5,6 +5,8 @@
 
 const SRC = 'https://github.com/ManishAdithya/ElZer0/blob/main/src/main/java/io/github/manishadithya/redis/command/';
 
+export const GROUP_ORDER = ['Strings', 'Lists', 'Hashes', 'Sets', 'Keys', 'Transactions', 'Pub/Sub', 'Server', 'Connection'];
+
 export const GROUP_FILES = {
   Connection: SRC + 'ConnectionCommands.java',
   Strings: SRC + 'StringCommands.java',
@@ -18,7 +20,19 @@ export const GROUP_FILES = {
 };
 
 const c = (group, name, syntax, summary, returns, complexity, example, run = true, note = '') =>
-  ({ group, name, syntax, summary, returns, complexity, example, run, note });
+  ({ group, name, syntax, summary, returns, complexity, example, run, note, response: JAVA_REPLIES[name] ?? null });
+
+// Replies of the real Java server for the examples the browser can't run (defaults, fresh connection).
+const JAVA_REPLIES = {
+  "QUIT": "OK",
+  "SUBSCRIBE": "1) \"subscribe\"\n2) \"news\"\n3) (integer) 1",
+  "PSUBSCRIBE": "1) \"psubscribe\"\n2) \"news.*\"\n3) (integer) 1",
+  "UNSUBSCRIBE": "1) \"unsubscribe\"\n2) (nil)\n3) (integer) 0",
+  "PUNSUBSCRIBE": "1) \"punsubscribe\"\n2) (nil)\n3) (integer) 0",
+  "BGREWRITEAOF": "Background append only file rewriting started",
+  "CONFIG": "1) \"client-output-buffer-limit\"\n2) \"normal 268435456 67108864 60 pubsub 33554432 8388608 60\"",
+  "INFO": "# Stats\ntotal_connections_received:1\ntotal_commands_processed:1\n\u2026\nexpired_keys:0"
+};
 
 export const COMMANDS = [
   // ---------------------------------------------------------------- connection
@@ -49,8 +63,8 @@ export const COMMANDS = [
   c('Keys', 'FLUSHALL', 'FLUSHALL [SYNC | ASYNC]', 'Deletes every key. SYNC and ASYNC are accepted and behave the same.', 'OK.', 'O(N), N = keys in the database', 'FLUSHALL'),
   c('Keys', 'EXPIRE', 'EXPIRE key seconds [NX | XX | GT | LT]', 'Sets a TTL. NX: only if none; XX: only if one exists; GT/LT: only if the new deadline is later/earlier (no TTL counts as infinite). Logged to the AOF as PEXPIREAT.', 'Integer: 1 if set, 0 if the key is missing or an option prevented it.', 'O(1)', 'EXPIRE page:views 120'),
   c('Keys', 'PEXPIRE', 'PEXPIRE key milliseconds [NX | XX | GT | LT]', 'EXPIRE in milliseconds.', 'Integer: 1 or 0.', 'O(1)', 'PEXPIRE page:views 1500 LT'),
-  c('Keys', 'EXPIREAT', 'EXPIREAT key unix-seconds [NX | XX | GT | LT]', 'Sets an absolute deadline. A time in the past expires the key at once.', 'Integer: 1 or 0.', 'O(1)', 'EXPIREAT page:views 4102444800'),
-  c('Keys', 'PEXPIREAT', 'PEXPIREAT key unix-ms [NX | XX | GT | LT]', 'Absolute deadline in milliseconds. This is the form the AOF stores.', 'Integer: 1 or 0.', 'O(1)', 'PEXPIREAT page:views 4102444800000'),
+  c('Keys', 'EXPIREAT', 'EXPIREAT key unix-seconds [NX | XX | GT | LT]', 'Sets an absolute deadline. A time in the past expires the key at once.', 'Integer: 1 or 0.', 'O(1)', 'EXPIREAT page:views 4102444800 NX'),
+  c('Keys', 'PEXPIREAT', 'PEXPIREAT key unix-ms [NX | XX | GT | LT]', 'Absolute deadline in milliseconds. This is the form the AOF stores.', 'Integer: 1 or 0.', 'O(1)', 'PEXPIREAT page:views 4102444800000 LT'),
   c('Keys', 'TTL', 'TTL key', 'Remaining time to live in seconds (rounded).', 'Integer: seconds; -1 = no TTL; -2 = no such key.', 'O(1)', 'TTL page:views'),
   c('Keys', 'PTTL', 'PTTL key', 'Remaining time to live in milliseconds.', 'Integer: ms; -1 = no TTL; -2 = no such key.', 'O(1)', 'PTTL page:views'),
   c('Keys', 'PERSIST', 'PERSIST key', 'Removes the TTL.', 'Integer: 1 if a TTL was removed, otherwise 0.', 'O(1)', 'PERSIST page:views'),

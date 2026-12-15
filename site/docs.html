@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Documentation · ElZer0</title>
+  <meta name="description" content="ElZer0 documentation: installation, quick start, configuration, the 58 supported commands, architecture, persistence, benchmarking and known limitations.">
+  <meta name="theme-color" content="#080808">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300..800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='10' fill='%23080808'/><rect x='14' y='14' width='36' height='36' rx='4' fill='none' stroke='%23C6FF00' stroke-width='5'/><rect x='27' y='27' width='10' height='10' fill='%23C6FF00'/></svg>">
+</head>
+<body class="docs-page">
+  <a class="skip" href="#doc">Skip to content</a>
+
+  <header class="bar">
+    <a class="bar__brand" href="index.html" aria-label="ElZer0 home"><span class="logo" aria-hidden="true"><i></i></span>ElZer0</a>
+    <nav class="bar__nav" aria-label="Primary">
+      <a href="index.html#overview">Overview</a>
+      <a href="index.html#architecture">Architecture</a>
+      <a href="index.html#benchmarks">Benchmarks</a>
+      <a href="index.html#commands">Commands</a>
+      <a href="docs.html" aria-current="true">Documentation</a>
+    </nav>
+    <div class="bar__end">
+      <a class="bar__gh" href="https://github.com/ManishAdithya/ElZer0" aria-label="ElZer0 on GitHub">
+        <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      </a>
+      <a class="btn btn--ink btn--sm" href="#installation">Get started</a>
+    </div>
+  </header>
+
+  <div class="docs">
+    <!-- ============================================================ left: navigation -->
+    <aside class="docs__nav" aria-label="Documentation">
+      <div class="docs__search">
+        <label class="sr-only" for="docSearch">Search the documentation</label>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>
+        <input id="docSearch" class="mono" type="search" placeholder="Search docs" autocomplete="off" spellcheck="false" aria-controls="docResults">
+        <kbd>/</kbd>
+      </div>
+      <ul class="docs__results mono" id="docResults" hidden></ul>
+      <details class="docs__toc-wrap" open>
+        <summary class="mono">Contents</summary>
+        <nav class="docs__toc" id="docToc">
+          <p class="docs__toc-h mono">Getting started</p>
+          <a href="#introduction">Introduction</a>
+          <a href="#installation">Installation</a>
+          <a href="#quick-start">Quick start</a>
+          <a href="#configuration">Configuration</a>
+          <p class="docs__toc-h mono">Reference</p>
+          <a href="#commands">Supported commands</a>
+          <a href="#architecture">Architecture</a>
+          <a href="#persistence">Persistence</a>
+          <a href="#benchmarking">Benchmarking</a>
+          <a href="#testing">Testing</a>
+          <p class="docs__toc-h mono">Project</p>
+          <a href="#limitations">Limitations</a>
+          <a href="#contributing">Contributing</a>
+          <a href="#license">License</a>
+        </nav>
+      </details>
+    </aside>
+
+    <!-- ============================================================ centre: content -->
+    <main class="docs__main" id="doc">
+      <p class="sec__no mono">DOCUMENTATION</p>
+
+      <section class="doc" id="introduction">
+        <h1>Introduction</h1>
+        <p>ElZer0 is a Redis-compatible in-memory data store written from scratch in <strong>Java 21</strong>, using only <code>java.nio</code>: no Netty, no Spring, no runtime dependencies. It speaks the Redis wire protocol (RESP2), so <code>redis-cli</code>, <code>redis-benchmark</code> and client libraries such as Jedis connect to it unchanged.</p>
+        <p>It was built to learn how a server like Redis really works: a single event-loop thread over a <code>Selector</code>, a resumable protocol parser, lazy and active key expiry, an append-only file with background rewrite, pub/sub, blocking pops and transactions. It is a learning project, not a drop-in replacement for Redis; <a href="#limitations">Limitations</a> lists what's missing.</p>
+        <h3 id="at-a-glance">At a glance</h3>
+        <ul>
+          <li>58 commands over strings, lists, hashes and sets, plus keys, pub/sub, transactions and server commands.</li>
+          <li>One thread runs every command; only the <code>everysec</code> fsync and the AOF rewrite run on other threads.</li>
+          <li>Secure defaults: listens on <code>127.0.0.1</code>, protected mode on, optional password.</li>
+          <li>141 tests (63 unit, 78 integration), run by CI on every push.</li>
+        </ul>
+      </section>
+
+      <section class="doc" id="installation">
+        <h2>Installation</h2>
+        <h3 id="prerequisites">Prerequisites</h3>
+        <ul>
+          <li><strong>JDK 21 or newer</strong>. Check with <code>java -version</code>.</li>
+          <li><strong>Maven 3.9 or newer</strong>. Check with <code>mvn -version</code>.</li>
+          <li>Optional: <strong>Docker</strong>, for <code>redis-cli</code> without installing Redis, and for the benchmark script.</li>
+        </ul>
+        <h3 id="build">Build from source</h3>
+        <p class="code__label mono">shell</p>
+        <pre class="code mono"><code>git clone https://github.com/ManishAdithya/ElZer0
+cd ElZer0
+mvn package</code></pre>
+        <p><code>mvn package</code> compiles, runs the unit tests and writes <code>target/redis-clone.jar</code>. <code>mvn verify</code> also runs the integration tests.</p>
+        <h3 id="windows-note">Windows note</h3>
+        <p>On some Windows machines the JDK can't create the internal AF_UNIX socket that <code>Selector.open()</code> uses in <code>%TEMP%</code>, and startup fails with <code>Unable to establish loopback connection</code>. Point it at another folder, outside <code>%TEMP%</code>:</p>
+        <p class="code__label mono">powershell</p>
+        <pre class="code mono"><code>java -Djdk.net.unixdomain.tmpdir=. -jar target/redis-clone.jar</code></pre>
+        <p>The Maven build already does this for the tests.</p>
+      </section>
+
+      <section class="doc" id="quick-start">
+        <h2>Quick start</h2>
+        <h3 id="start-server">Start the server</h3>
+        <p class="code__label mono">shell</p>
+        <pre class="code mono"><code>java -jar target/redis-clone.jar --appendonly yes</code></pre>
+        <p>It listens on <code>127.0.0.1:6379</code>. Without <code>--appendonly yes</code> nothing is persisted.</p>
+        <h3 id="connect">Connect with redis-cli</h3>
+        <p>With a local <code>redis-cli</code>, run <code>redis-cli -p 6379</code>. Otherwise use the official Docker image:</p>
+        <p class="code__label mono">shell · Windows and macOS (Docker Desktop)</p>
+        <pre class="code mono"><code>docker run -it --rm redis redis-cli -h host.docker.internal</code></pre>
+        <p class="code__label mono">shell · Linux</p>
+        <pre class="code mono"><code>docker run -it --rm --network host redis redis-cli</code></pre>
+        <p>Docker Desktop delivers <code>host.docker.internal</code> traffic to the host's loopback interface, so this works with the default <code>127.0.0.1</code> bind. Add <code>-p 6380</code> for another port and <code>-a &lt;password&gt;</code> if you set one.</p>
+        <pre class="code mono"><code>127.0.0.1:6379&gt; SET greeting "hello" EX 60
+OK
+127.0.0.1:6379&gt; TTL greeting
+(integer) 60
+127.0.0.1:6379&gt; LPUSH jobs a b c
+(integer) 3
+127.0.0.1:6379&gt; LRANGE jobs 0 -1
+1) "c"
+2) "b"
+3) "a"</code></pre>
+        <h3 id="run-in-docker">Run the server in Docker</h3>
+        <p>There's no published image. This runs the built jar in the JDK image, the same way <code>scripts/benchmark.sh</code> does:</p>
+        <p class="code__label mono">shell</p>
+        <pre class="code mono"><code>docker run --rm -p 127.0.0.1:6379:6379 -v "${PWD}/target:/app" eclipse-temurin:21-jre java -jar /app/redis-clone.jar --bind 0.0.0.0 --protected-mode no</code></pre>
+        <p>Inside a container the server has to listen on all interfaces, so protected mode is turned off; publishing the port on <code>127.0.0.1</code> keeps it reachable from your machine only.</p>
+        <h3 id="java-client">From Java</h3>
+        <p class="code__label mono">java · Jedis 5.2 (redis.clients:jedis:5.2.0)</p>
+        <pre class="code mono"><code><span class="tk-k">try</span> (Jedis jedis = <span class="tk-k">new</span> Jedis(<span class="tk-s">"127.0.0.1"</span>, <span class="tk-n">6379</span>)) {
+    jedis.set(<span class="tk-s">"engine"</span>, <span class="tk-s">"ElZer0"</span>);
+    System.out.println(jedis.get(<span class="tk-s">"engine"</span>));   <span class="tk-c">// ElZer0</span>
+}</code></pre>
+        <h3 id="pubsub-blpop">Try pub/sub and blocking pops</h3>
+        <p>Open two <code>redis-cli</code> sessions. In the first, <code>SUBSCRIBE news</code>; in the second, <code>PUBLISH news "hello"</code>. Likewise <code>BLPOP jobs 0</code> in one waits until <code>RPUSH jobs job-1</code> in the other.</p>
+      </section>
+
+      <section class="doc" id="configuration">
+        <h2>Configuration</h2>
+        <p>Options use Redis-style names and are passed on the command line. <code>java -jar target/redis-clone.jar --help</code> prints this list.</p>
+        <div class="doc__table"><table class="mono">
+          <thead><tr><th>Option</th><th>Default</th><th>Meaning</th></tr></thead>
+          <tbody>
+            <tr><td>--port &lt;n&gt;</td><td>6379</td><td>TCP port; 0 picks a free port</td></tr>
+            <tr><td>--bind &lt;addr&gt;</td><td>127.0.0.1</td><td>address to listen on</td></tr>
+            <tr><td>--protected-mode yes|no</td><td>yes</td><td>without a password, refuse non-loopback clients</td></tr>
+            <tr><td>--requirepass &lt;password&gt;</td><td>none</td><td>require AUTH; or set <code>ELZER0_REQUIREPASS</code> to keep it out of the process list</td></tr>
+            <tr><td>--maxclients &lt;n&gt;</td><td>10000</td><td>maximum simultaneous connections</td></tr>
+            <tr><td>--client-query-buffer-limit &lt;size&gt;</td><td>1gb</td><td>max unprocessed input per client</td></tr>
+            <tr><td>--output-backpressure-size &lt;size&gt;</td><td>1mb</td><td>pause reading a client whose unsent replies reach this; 0 turns it off</td></tr>
+            <tr><td>--client-output-buffer-limit "&lt;class&gt; &lt;hard&gt; &lt;soft&gt; &lt;s&gt;"</td><td>normal 256mb 64mb 60 · pubsub 32mb 8mb 60</td><td>disconnect slow consumers; may be given once per class</td></tr>
+            <tr><td>--appendonly yes|no</td><td>no</td><td>enable AOF persistence</td></tr>
+            <tr><td>--appendfsync always|everysec|no</td><td>everysec</td><td>fsync policy</td></tr>
+            <tr><td>--appendfilename &lt;name&gt;</td><td>appendonly.aof</td><td>AOF file name</td></tr>
+            <tr><td>--dir &lt;path&gt;</td><td>.</td><td>directory for the AOF</td></tr>
+            <tr><td>--auto-aof-rewrite-percentage &lt;n&gt;</td><td>100</td><td>growth that triggers a rewrite; 0 turns it off</td></tr>
+            <tr><td>--auto-aof-rewrite-min-size &lt;size&gt;</td><td>64mb</td><td>minimum size for an automatic rewrite</td></tr>
+            <tr><td>--hz &lt;n&gt;</td><td>10</td><td>background task (cron) frequency per second</td></tr>
+          </tbody>
+        </table></div>
+        <h3 id="security">Security defaults</h3>
+        <p>The server binds to loopback. If you bind it elsewhere without a password, protected mode refuses non-loopback clients and the server logs a warning. To expose it, set a password through the environment rather than the command line:</p>
+        <p class="code__label mono">powershell</p>
+        <pre class="code mono"><code>$env:ELZER0_REQUIREPASS = "&lt;a long random password&gt;"
+java -jar target/redis-clone.jar --bind 0.0.0.0</code></pre>
+        <p>AUTH compares SHA-256 digests in constant time. <code>CONFIG GET</code> never returns the password. There is no TLS and there are no ACL users.</p>
+      </section>
+
+      <section class="doc" id="commands">
+        <h2>Supported commands</h2>
+        <p>All <span id="cmdCount">58</span> commands registered by <code>CommandRegistry</code>, with their syntax and time complexity. The <a href="index.html#commands">command explorer</a> has descriptions, return values and runnable examples.</p>
+        <div id="cmdTables"></div>
+      </section>
+
+      <section class="doc" id="architecture">
+        <h2>Architecture</h2>
+        <p>The source lives in five packages under <code>io.github.manishadithya.redis</code>. The <a href="index.html#architecture">interactive schematic</a> follows one request through them.</p>
+        <div class="doc__table"><table class="mono">
+          <thead><tr><th>Package</th><th>Responsibility</th><th>Main classes</th></tr></thead>
+          <tbody>
+            <tr><td>server/</td><td>event loop, clients, blocking, pub/sub, dispatch</td><td>RedisServer, Client, CommandDispatcher, BlockingManager, PubSub</td></tr>
+            <tr><td>protocol/</td><td>RESP2 parsing and encoding, buffers</td><td>RespParser, RespWriter, ByteBuf</td></tr>
+            <tr><td>command/</td><td>command interface, registry and implementations</td><td>CommandRegistry, StringCommands, ListCommands, …</td></tr>
+            <tr><td>store/</td><td>keyspace, expiry, glob matching</td><td>Database, ExpireTable, GlobMatcher</td></tr>
+            <tr><td>persistence/</td><td>AOF writing, loading and rewriting</td><td>AppendOnlyFile, AofLoader, AofRewriter</td></tr>
+          </tbody>
+        </table></div>
+        <h3 id="event-loop">The event loop</h3>
+        <p>Each iteration of the single loop thread does, in order:</p>
+        <ol>
+          <li><strong>beforeSleep</strong>: run commands of resumed and unblocked clients, flush the AOF, close clients marked for closing, then write pending replies.</li>
+          <li><strong>select()</strong>: wait for readiness; <code>selectNow()</code> when resumed clients still have buffered commands.</li>
+          <li><strong>handle</strong>: accept new connections and read up to 16 KB per ready socket, parsing and running every complete command.</li>
+          <li>expire timed-out <code>BLPOP</code>/<code>BRPOP</code> waiters.</li>
+          <li><strong>cron</strong>, <code>hz</code> times a second: active expiry and automatic AOF rewrite.</li>
+        </ol>
+        <h3 id="expiry">Expiry</h3>
+        <p>Every lookup checks the key's deadline first and deletes it if it has passed (lazy expiry). The cron also samples 20 random keys with a TTL, deletes the expired ones, and repeats while more than 25% of a sample was expired, within a budget of 25% of the cron interval (active expiry). Keys that have expired but haven't been reclaimed yet still count in <code>DBSIZE</code>, as in Redis.</p>
+        <h3 id="backpressure">Backpressure and buffer limits</h3>
+        <p>When a client's unsent replies reach <code>output-backpressure-size</code>, the server stops reading from it and resumes at half that size, so a client that pipelines without reading can't grow its buffer without bound. Clients past the hard output limit, or past the soft limit for longer than the grace period, are disconnected, as are clients whose unparsed input exceeds the query-buffer limit.</p>
+      </section>
+
+      <section class="doc" id="persistence">
+        <h2>Persistence</h2>
+        <p>Persistence is an append-only file (AOF), <strong>off by default</strong>. Enable it with <code>--appendonly yes</code>. There are no RDB snapshots.</p>
+        <h3 id="fsync">fsync policies</h3>
+        <div class="doc__table"><table class="mono">
+          <thead><tr><th>Policy</th><th>What happens</th><th>At risk on power loss</th></tr></thead>
+          <tbody>
+            <tr><td>always</td><td>writes and fsyncs once per loop iteration (group commit), before that iteration's replies are sent</td><td>nothing acknowledged</td></tr>
+            <tr><td>everysec</td><td>a background thread fsyncs every second</td><td>about the last second</td></tr>
+            <tr><td>no</td><td>the operating system decides when to flush</td><td>whatever the OS hadn't flushed</td></tr>
+          </tbody>
+        </table></div>
+        <p>If only the ElZer0 process crashes, nothing that reached <code>write()</code> is lost under any policy: it's already in the kernel's page cache.</p>
+        <h3 id="recovery">Recovery</h3>
+        <p>At startup the loader replays the file through the dispatcher before the port opens. If the file ends in a torn command or an unfinished <code>MULTI</code> block, which was never acknowledged, that tail is cut off with a warning. Corruption in the middle of the file stops startup.</p>
+        <h3 id="rewrite">BGREWRITEAOF</h3>
+        <p>A rewrite produces a compact log: one command per key, collections in batches of 64 items, expiry as absolute <code>PEXPIREAT</code> times. Java has no <code>fork()</code>, so the keyspace is snapshotted on the loop thread first (every list, hash and set is copied; string values are shared because they're never mutated in place), then a background thread writes a temporary file, appends the writes made meanwhile, fsyncs it and atomically renames it. The copy is a pause proportional to the data and briefly doubles the memory used by collections. Rewrites also start automatically when the file grows by <code>auto-aof-rewrite-percentage</code> past the minimum size.</p>
+      </section>
+
+      <section class="doc" id="benchmarking">
+        <h2>Benchmarking</h2>
+        <p><code>scripts/benchmark.sh</code> runs Redis 7.4, ElZer0 and <code>redis-benchmark</code> in three containers on one Docker network, so both servers see the same network path. It needs Docker, bash and the built jar.</p>
+        <p class="code__label mono">shell · bash</p>
+        <pre class="code mono"><code>mvn package
+scripts/benchmark.sh 200000 mylabel</code></pre>
+        <ul>
+          <li>The first argument is the number of requests per test without pipelining (default 200000); pipelined runs use 25 times as many.</li>
+          <li>Results go to <code>bench/results/&lt;label&gt;-{redis,clone}-P{1,16}.csv</code> and a summary file.</li>
+          <li>50 clients; 4 benchmark threads (<code>THREADS</code>) for pipelined runs; ElZer0 runs with <code>-Xms1g -Xmx1g</code> (<code>JAVA_OPTS</code>) and gets one warm-up pass for the JIT.</li>
+          <li>With <code>--threads</code>, redis-benchmark measures in 250 ms steps, so pipelined results move in steps of about 7%.</li>
+        </ul>
+        <p>The published numbers, with hardware details, are on the <a href="index.html#benchmarks">benchmarks section</a>; the raw files are in <a href="https://github.com/ManishAdithya/ElZer0/tree/main/bench/results">bench/results</a>. Memory use has not been measured.</p>
+      </section>
+
+      <section class="doc" id="testing">
+        <h2>Testing</h2>
+        <p class="code__label mono">shell</p>
+        <pre class="code mono"><code>mvn verify</code></pre>
+        <p>runs 141 tests. Unit tests (Surefire) cover the RESP parser fed byte by byte and split at every offset, the encoder, the buffers, the store and both expiry mechanisms with a fake clock, glob matching, the AOF loader truncated at every byte, the command table and config parsing. Integration tests (Failsafe) start a real server on a random port and drive it with Jedis and raw sockets: every command family, exact error texts, pub/sub wire format, BLPOP ordering and timeouts, transactions under concurrent clients, persistence across restarts for all three fsync policies, slow consumers and buffer limits, and AUTH. <a href="https://github.com/ManishAdithya/ElZer0/actions/workflows/ci.yml">CI</a> runs <code>mvn verify</code> on every push.</p>
+      </section>
+
+      <section class="doc" id="limitations">
+        <h2>Limitations</h2>
+        <h3 id="single-thread">Single-threaded execution</h3>
+        <p>Commands never need locks and are atomic for free, but every command runs on one core and a slow one stalls every client. <code>KEYS *</code>, <code>FLUSHALL</code>, and <code>LRANGE</code>/<code>HGETALL</code>/<code>SMEMBERS</code> on a huge collection block everyone for as long as they take.</p>
+        <h3 id="memory">Memory and garbage collection</h3>
+        <p>Every key costs Java objects (a <code>ByteString</code>, a <code>byte[]</code>, a hash-map entry, object headers): several times more than Redis's compact encodings. There is no <code>maxmemory</code> and no eviction, so a full heap ends in <code>OutOfMemoryError</code>. Freed values are reclaimed by the JVM's garbage collector, which adds pauses that show up in tail latency.</p>
+        <h3 id="unsupported">Not supported</h3>
+        <ul>
+          <li>Replication, RDB snapshots, cluster mode, Sentinel</li>
+          <li><code>maxmemory</code> and LRU/LFU eviction</li>
+          <li>Sorted sets, streams, bitmaps, HyperLogLog, geo commands</li>
+          <li><code>WATCH</code>, <code>SCAN</code>, Lua scripting and functions</li>
+          <li>RESP3 and <code>HELLO</code>; <code>CLIENT</code>, <code>OBJECT</code>, <code>MEMORY</code>, <code>SLOWLOG</code>, <code>CONFIG SET</code></li>
+          <li>TLS, ACL users, AUTH rate limiting</li>
+          <li>Databases other than 0 (<code>SELECT 0</code> only)</li>
+          <li>Many commands of the supported types, such as <code>APPEND</code>, <code>LINDEX</code>, <code>LREM</code>, <code>HINCRBY</code>, <code>SINTER</code>, <code>RENAME</code></li>
+        </ul>
+        <h3 id="roadmap">Roadmap</h3>
+        <p>Candidates for future work, none of them implemented yet: <code>maxmemory</code> with eviction, RDB snapshots, sorted sets, <code>SCAN</code>, TLS and ACLs. See the README's "What I'd add next".</p>
+      </section>
+
+      <section class="doc" id="contributing">
+        <h2>Contributing</h2>
+        <p>Issues and pull requests are welcome on <a href="https://github.com/ManishAdithya/ElZer0">GitHub</a>. There's no formal contributing guide yet; in practice:</p>
+        <ul>
+          <li>Run <code>mvn verify</code> before opening a pull request; CI runs it too.</li>
+          <li>Match Redis's behaviour and error strings for any command you add, and add an integration test that checks them through a real client.</li>
+          <li>Keep the server free of runtime dependencies.</li>
+        </ul>
+      </section>
+
+      <section class="doc" id="license">
+        <h2>License</h2>
+        <p>The repository does not include a license file yet. Until one is added, the code is publicly visible but not licensed for reuse under open-source terms.</p>
+      </section>
+    </main>
+
+    <!-- ============================================================ right: on this page -->
+    <aside class="docs__otp" aria-label="On this page">
+      <p class="docs__toc-h mono">On this page</p>
+      <nav id="docOtp"></nav>
+      <a class="docs__edit mono" href="https://github.com/ManishAdithya/ElZer0">View source on GitHub ↗</a>
+    </aside>
+  </div>
+
+  <footer class="foot">
+    <div class="foot__brand">
+      <a class="bar__brand" href="index.html"><span class="logo" aria-hidden="true"><i></i></span>ElZer0</a>
+      <p>A Redis-compatible in-memory data store, written from scratch in Java 21 to learn how one really works.</p>
+    </div>
+    <nav class="foot__links mono" aria-label="Footer">
+      <a href="https://github.com/ManishAdithya/ElZer0">GitHub</a>
+      <a href="docs.html">Documentation</a>
+      <a href="#license">License</a>
+      <a href="#contributing">Contributing</a>
+    </nav>
+    <p class="foot__meta mono">Built by <a href="https://github.com/ManishAdithya">Manish Adithya</a></p>
+  </footer>
+
+  <script type="module" src="js/docs.js"></script>
+</body>
+</html>

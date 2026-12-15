@@ -3,7 +3,7 @@
 // what the Java server actually does.
 
 import { BENCH } from './bench-data.js';
-import { COMMANDS as REFERENCE, GROUP_FILES } from './commands.js';
+import { COMMANDS as REFERENCE, GROUP_FILES, GROUP_ORDER } from './commands.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -180,7 +180,7 @@ function runCounter(el) {
    ===================================================================== */
 {
   const btn = $('#xray');
-  const SEL = '.hero__title, .sec__title, .run__title, .sec__kicker, .hero__lede, .eyebrow, .part h3, .part > p:not(.part__pkg):not(.part__file), .trade h3, .note';
+  const SEL = '.hero__title, .sec__title, .run__title, .sec__kicker, .hero__lede, .eyebrow, .part h3, .part > p:not(.part__pkg):not(.part__file), .trade h3, .feat h3, .note';
   const setXray = (on) => {
     [...decoders.values()].forEach((d) => d.finish());
     $$(SEL).forEach((el) => {
@@ -553,8 +553,11 @@ const packetHtml = (bytes) => {
   return cut.split('\r\n').map(esc).join('<span class="crlf">\\r\\n</span>') + (cut !== bytes ? '<span class="crlf"> …</span>' : '');
 };
 
+// One simulated server, shared by the hero terminal and the console (and shown by the inspector).
+const server = new MiniServer();
+let refreshInspector = () => {};
+
 {
-  const server = new MiniServer();
   const out = $('#termOut');
   const form = $('#termForm');
   const input = $('#termInput');
@@ -689,6 +692,90 @@ const packetHtml = (bytes) => {
   let tick = 0;
   setInterval(() => { server.db.activeExpireCycle(); if (inspectorVisible && ++tick % 3 === 0) renderInspector(); }, 100);
   renderInspector();
+  refreshInspector = renderInspector;
+}
+
+/* =====================================================================
+   6b. Hero terminal: redis-cli look, same simulated server as the console.
+   ===================================================================== */
+{
+  const out = $('#htermOut'), form = $('#htermForm'), input = $('#htermInput');
+  const PROMPT = '127.0.0.1:6379> ';
+  const history = [];
+  let hIdx = 0, busy = false;
+  const add = (cls, text, prompt = '') => {
+    const li = document.createElement('li');
+    li.className = cls;
+    const body = span('l');
+    if (prompt) body.append(span('p', prompt));
+    body.append(document.createTextNode(text));
+    li.append(body);
+    out.append(li);
+    while (out.children.length > 400) out.firstChild.remove();
+    out.scrollTop = out.scrollHeight;
+    return li;
+  };
+  const exec = (text) => {
+    add('t-cmd', text, PROMPT);
+    const lower = text.trim().toLowerCase();
+    if (lower === 'help') { add('t-sys', 'Supported: ' + Object.keys(COMMANDS).map((c) => c.toUpperCase()).join(' ')); return; }
+    if (lower === 'clear') { out.replaceChildren(); return; }
+    const cmds = splitPipeline(text).map(tokenize);
+    if (cmds.some((c) => c === null)) { add('t-err', 'Invalid argument(s)'); return; }
+    cmds.filter((c) => c.length).forEach((c) => {
+      const r = server.dispatch(c);
+      add(r.type === 'error' ? 't-err' : 't-rep', formatReply(r));
+    });
+    refreshInspector();
+  };
+  const typeLine = async (text) => {
+    const li = add('t-cmd', '', PROMPT);
+    const node = li.lastChild.lastChild;
+    for (const ch of text) { node.textContent += ch; await sleep(55); }
+    await sleep(260);
+    li.remove();
+    exec(text);
+    await sleep(520);
+  };
+  const intro = async () => {
+    busy = true;
+    const sh = add('t-sh', '', '$ ');
+    for (const ch of 'redis-cli -p 6379') { sh.lastChild.lastChild.textContent += ch; await sleep(40); }
+    await sleep(380);
+    add('t-sys', '# browser simulation: no server connection, same replies as ElZer0');
+    for (const t of ['PING', 'SET engine ElZer0', 'GET engine']) await typeLine(t);
+    busy = false;
+  };
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const text = input.value.trim();
+    input.value = ''; form.classList.remove('has-text');
+    if (!text || busy) return;
+    history.push(text); hIdx = history.length;
+    exec(text);
+  });
+  input.addEventListener('input', () => form.classList.toggle('has-text', input.value.length > 0));
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowUp' && hIdx > 0) { input.value = history[--hIdx]; e.preventDefault(); }
+    if (e.key === 'ArrowDown') { hIdx = Math.min(history.length, hIdx + 1); input.value = history[hIdx] ?? ''; e.preventDefault(); }
+    form.classList.toggle('has-text', input.value.length > 0);
+  });
+  out.addEventListener('click', () => input.focus({ preventScroll: true }));
+  const flash = (b, text) => { const t = b.dataset.label ?? (b.dataset.label = b.textContent); b.textContent = text; b.classList.add('done'); setTimeout(() => { b.textContent = t; b.classList.remove('done'); }, 1300); };
+  $('#htermCopy').addEventListener('click', async (e) => {
+    const b = e.currentTarget;
+    const text = $$('li', out).map((li) => li.textContent).join('\n');
+    try { await navigator.clipboard.writeText(text); flash(b, 'copied'); } catch { flash(b, 'failed'); }
+  });
+  $('#htermReset').addEventListener('click', (e) => {
+    server.db = new MiniStore(); server.commands = 0; server.inMulti = false; server.queue = []; server.dirty = false;
+    out.replaceChildren();
+    add('t-sys', '# simulated database reset: empty keyspace, 0 commands');
+    refreshInspector();
+    flash(e.currentTarget, 'done');
+    input.focus({ preventScroll: true });
+  });
+  intro();
 }
 
 /* =====================================================================
@@ -866,30 +953,30 @@ class StepParser {
     const cw = w / COLS, ch = h / ROWS, g = Math.max(1.5, cw * 0.08);
     for (let i = 0; i < N; i++) {
       const x = (i % COLS) * cw, y = ((i / COLS) | 0) * ch, iw = cw - 2 * g, ih = ch - 2 * g;
-      if (!live[i]) { ctx.fillStyle = 'rgba(238,235,228,0.05)'; ctx.fillRect(x + g, y + g, iw, ih); }
-      else if (pos[i] < 0) { ctx.fillStyle = 'rgba(238,235,228,0.82)'; ctx.fillRect(x + g, y + g, iw, ih); }
+      if (!live[i]) { ctx.fillStyle = 'rgba(255,255,255,0.035)'; ctx.fillRect(x + g, y + g, iw, ih); }
+      else if (pos[i] < 0) { ctx.fillStyle = 'rgba(245,245,245,0.78)'; ctx.fillRect(x + g, y + g, iw, ih); }
       else if (now >= deadline[i]) {
-        ctx.fillStyle = `rgba(255,79,0,${0.72 + 0.28 * Math.sin(now / 160 + i)})`;
+        ctx.fillStyle = `rgba(255,92,92,${0.72 + 0.28 * Math.sin(now / 160 + i)})`;
         ctx.fillRect(x + g, y + g, iw, ih);
       } else {
         const f = (deadline[i] - now) / ttl[i];
-        ctx.strokeStyle = 'rgba(238,235,228,0.4)'; ctx.lineWidth = 1;
+        ctx.strokeStyle = 'rgba(245,245,245,0.28)'; ctx.lineWidth = 1;
         ctx.strokeRect(x + g + 0.5, y + g + 0.5, iw - 1, ih - 1);
-        ctx.fillStyle = 'rgba(238,235,228,0.6)';
+        ctx.fillStyle = 'rgba(161,161,170,0.55)';
         ctx.fillRect(x + g, y + g + ih * (1 - f), iw, ih * f);
       }
       const sa = now - sampledAt[i];
-      if (sa < 260) { ctx.strokeStyle = `rgba(110,135,255,${1 - sa / 260})`; ctx.lineWidth = 2; ctx.strokeRect(x + 1, y + 1, cw - 2, ch - 2); }
+      if (sa < 260) { ctx.strokeStyle = `rgba(198,255,0,${1 - sa / 260})`; ctx.lineWidth = 2; ctx.strokeRect(x + 1, y + 1, cw - 2, ch - 2); }
       const da = now - diedAt[i];
       if (da < 500) {
         const p = da / 500, grow = p * cw * 0.9, lazy = lazyAt[i] === diedAt[i];
-        ctx.strokeStyle = lazy ? `rgba(238,235,228,${1 - p})` : `rgba(255,79,0,${1 - p})`;
+        ctx.strokeStyle = lazy ? `rgba(245,245,245,${1 - p})` : `rgba(198,255,0,${1 - p})`;
         ctx.lineWidth = 2;
         ctx.strokeRect(x + g - grow / 2, y + g - grow / 2, iw + grow, ih + grow);
       }
     }
     if (hover >= 0) {
-      ctx.strokeStyle = '#eeebe4'; ctx.lineWidth = 2;
+      ctx.strokeStyle = '#c6ff00'; ctx.lineWidth = 2;
       ctx.strokeRect((hover % COLS) * cw + 1, ((hover / COLS) | 0) * ch + 1, cw - 2, ch - 2);
     }
   };
@@ -1157,111 +1244,222 @@ class StepParser {
 }
 
 /* =====================================================================
-   11b. Architecture map: the Java classes a request passes through.
+   11a. Benchmark headline tiles, from the same generated data.
+   ===================================================================== */
+{
+  const C = BENCH.current;
+  const getP16 = C.clone.p16.GET, getP1 = C.clone.p1.GET, rGetP16 = C.redis.p16.GET;
+  const tiles = [
+    ['GET · pipeline 16', fmtCompact(getP16.rps), 'req/s', `Redis 7.4 on the same run: ${fmtCompact(rGetP16.rps)} req/s`],
+    ['GET · no pipelining', fmtCompact(getP1.rps), 'req/s', `Redis 7.4: ${fmtCompact(C.redis.p1.GET.rps)} req/s. Round trips bound both servers.`],
+    ['GET p99 latency · pipeline 16', getP16.p99.toFixed(3), 'ms', `p50 ${getP16.p50.toFixed(3)} ms · Redis p99 ${rGetP16.p99.toFixed(3)} ms`],
+    ['Concurrent clients', '50', 'connections', 'redis-benchmark -c 50 in every test. Memory use was not measured.'],
+  ];
+  $('#benchTiles').innerHTML = tiles.map(([k, v, unit, d]) =>
+    `<div class="tile"><p class="tile__k">${k}</p><p class="tile__v">${v}<small>${unit}</small></p><p class="tile__d">${esc(d)}</p></div>`).join('');
+}
+
+/* =====================================================================
+   11b. Architecture schematic: the Java classes a request passes
+        through, with a packet that follows one command end to end.
    ===================================================================== */
 {
   const svg = $('#archSvg');
   const SRC = 'https://github.com/ManishAdithya/ElZer0/blob/main/src/main/java/io/github/manishadithya/redis/';
-  const W = 170, H = 64;
+  const W = 150, H = 58, VW = 1115, VH = 560;
   const N = [
-    ['tcp', 20, 228, 'TCP connections', 'server/Client.java', 'One Client per socket: input and output ByteBufs, parser state, subscriptions, BLPOP and MULTI state. Slow readers are paused; clients past a buffer limit are closed.'],
-    ['loop', 220, 228, 'NIO Selector loop', 'server/RedisServer.java', 'One thread, one Selector. Accepts connections (maxclients, protected mode), reads 16 KB per ready socket, and before sleeping writes the AOF, then every reply. Runs the cron (active expiry, auto-rewrite) 10 times a second.'],
-    ['writer', 220, 96, 'RESP writer', 'protocol/RespWriter.java', 'Encodes replies into the client\'s output ByteBuf, with cached headers for small lengths. The loop flushes them once per iteration; OP_WRITE only while a backlog remains.'],
-    ['parser', 420, 96, 'RESP2 parser', 'protocol/RespParser.java', 'A resumable state machine over the client\'s input ByteBuf: commands split across reads, pipelines, inline commands, and hard limits on every length.'],
-    ['disp', 420, 228, 'Command dispatcher', 'server/CommandDispatcher.java', 'Looks up the command, checks arity, AUTH, subscribed mode and MULTI queueing, runs it, sends writes to the AOF, then wakes clients blocked on keys it touched. Applies backpressure to clients that don\'t read.'],
-    ['reg', 620, 14, 'Command registry', 'command/CommandRegistry.java', '58 commands in an open-addressing table hashed over the raw bytes with ASCII case folding: no String or allocation per lookup.'],
-    ['db', 620, 108, 'Database', 'store/Database.java', 'HashMap from binary-safe ByteString keys to byte[], RedisList, RedisHash or RedisSet, plus the ExpireTable. Lazy expiry on every lookup; active sampling from the cron.'],
-    ['pubsub', 620, 200, 'Pub/Sub', 'server/PubSub.java', 'Channel and pattern subscriptions. PUBLISH appends the message to every matching subscriber\'s output buffer, subject to the pub/sub output limit.'],
-    ['block', 620, 292, 'Blocking manager', 'server/BlockingManager.java', 'BLPOP/BRPOP waiters in per-key FIFO queues plus a deadline set that bounds the select() timeout. A push marks the key ready; waiters are served after that command completes.'],
-    ['aof', 420, 400, 'Append-only file', 'persistence/AppendOnlyFile.java', 'Writes are buffered and written once per loop iteration, before that iteration\'s replies (group commit). fsync always, everysec (background thread) or no. Stores absolute expiry times.'],
-    ['rewrite', 620, 400, 'AOF rewriter', 'persistence/AofRewriter.java', 'BGREWRITEAOF: a background thread serializes the snapshot taken on the loop thread (one command per key, 64 items per command), then the file is swapped atomically.'],
-    ['loader', 220, 400, 'AOF loader', 'persistence/AofLoader.java', 'At startup, replays the AOF through the dispatcher before the port opens. Cuts a torn last command or an unfinished MULTI; refuses corruption in the middle.'],
-  ].map(([id, x, y, name, file, desc]) => ({ id, x, y, name, file, desc }));
+    ['client', 20, 230, 'Client', null, 'redis-cli · Jedis', 'Anything that speaks RESP2: redis-cli, redis-benchmark, Jedis. It writes commands to a TCP socket and reads replies; it can pipeline many commands in one write.'],
+    ['tcp', 205, 230, 'TCP connection', 'server/Client.java', 'Client.java', 'One Client per socket: input and output ByteBufs, parser state, subscriptions, BLPOP and MULTI state. Slow readers are paused; clients past a buffer limit are closed.'],
+    ['loop', 390, 230, 'Selector + event loop', 'server/RedisServer.java', 'RedisServer.java', 'One thread, one java.nio Selector. Accepts connections (maxclients, protected mode), reads 16 KB per ready socket, and before sleeping writes the AOF, then every reply. Runs the cron (active expiry, auto-rewrite) 10 times a second.'],
+    ['parser', 575, 230, 'RESP2 parser', 'protocol/RespParser.java', 'RespParser.java', 'A resumable state machine over the client\'s input ByteBuf: commands split across reads, pipelines, inline commands, and hard limits on every length.'],
+    ['disp', 760, 230, 'Command dispatcher', 'server/CommandDispatcher.java', 'CommandDispatcher.java', 'Looks up the command, checks arity, AUTH, subscribed mode and MULTI queueing, runs it, sends writes to the AOF, then wakes clients blocked on keys it touched. Applies backpressure to clients that don\'t read.'],
+    ['db', 945, 230, 'Storage engine', 'store/Database.java', 'Database.java', 'HashMap from binary-safe ByteString keys to byte[], RedisList, RedisHash or RedisSet. Every lookup checks the key\'s deadline first (lazy expiry).'],
+    ['writer', 575, 110, 'RESP writer', 'protocol/RespWriter.java', 'RespWriter.java', 'Encodes replies into the client\'s output ByteBuf, with cached headers for small lengths. The loop flushes them once per iteration; OP_WRITE only while a backlog remains.'],
+    ['reg', 760, 110, 'Command registry', 'command/CommandRegistry.java', 'CommandRegistry.java', '58 commands in an open-addressing table hashed over the raw bytes with ASCII case folding: no String or allocation per lookup.'],
+    ['pubsub', 945, 110, 'Pub/Sub', 'server/PubSub.java', 'PubSub.java', 'Channel and pattern subscriptions. PUBLISH appends the message to every matching subscriber\'s output buffer, subject to the pub/sub output limit.'],
+    ['loader', 390, 370, 'AOF loader', 'persistence/AofLoader.java', 'AofLoader.java', 'At startup, replays the AOF through the dispatcher before the port opens. Cuts a torn last command or an unfinished MULTI; refuses corruption in the middle.'],
+    ['block', 575, 370, 'Blocking manager', 'server/BlockingManager.java', 'BlockingManager.java', 'BLPOP/BRPOP waiters in per-key FIFO queues plus a deadline set that bounds the select() timeout. A push marks the key ready; waiters are served after that command completes.'],
+    ['aof', 760, 370, 'Append-only file', 'persistence/AppendOnlyFile.java', 'AppendOnlyFile.java', 'Writes are buffered and written once per loop iteration, before that iteration\'s replies (group commit). fsync always, everysec (background thread) or no. Stores absolute expiry times.'],
+    ['expire', 945, 370, 'Expire table', 'store/ExpireTable.java', 'ExpireTable.java', 'Keys with a TTL in a dense array plus an index, so the active cycle can pick a random one in O(1): sample 20, delete the dead, repeat while more than 25% were dead.'],
+    ['rewrite', 760, 480, 'AOF rewriter', 'persistence/AofRewriter.java', 'AofRewriter.java', 'BGREWRITEAOF: a background thread serializes the snapshot taken on the loop thread (one command per key, 64 items per command), then the file is swapped atomically.'],
+  ].map(([id, x, y, name, file, label, desc]) => ({ id, x, y, name, file, label, desc }));
   const byId = Object.fromEntries(N.map((n) => [n.id, n]));
   const E = [
-    ['tcp', 'loop', 'bytes in · out', true], ['loop', 'parser', 'read() 16 KB'], ['parser', 'disp', 'args'],
-    ['disp', 'reg', 'lookup'], ['disp', 'db', 'execute'], ['disp', 'pubsub', 'PUBLISH'], ['disp', 'block', 'BLPOP · push'],
-    ['disp', 'aof', 'writes'], ['aof', 'rewrite', 'BGREWRITEAOF'], ['loader', 'disp', 'replay'],
-    ['disp', 'writer', 'replies'], ['writer', 'loop', 'flush'],
+    ['client', 'tcp', 'RESP / TCP', 'req', true], ['tcp', 'loop', 'OP_READ', 'req'], ['loop', 'parser', 'read() 16 KB', 'req'],
+    ['parser', 'disp', 'args', 'req'], ['disp', 'db', 'execute', 'req'], ['disp', 'writer', 'reply', 'req'], ['writer', 'loop', 'flush', 'req'],
+    ['disp', 'reg', 'lookup', 'side'], ['disp', 'pubsub', 'PUBLISH', 'side'], ['disp', 'block', 'BLPOP · push', 'side'],
+    ['disp', 'aof', 'writes', 'side'], ['aof', 'rewrite', 'BGREWRITEAOF', 'side'], ['loader', 'disp', 'replay', 'side'], ['db', 'expire', 'TTL index', 'side'],
   ];
   const NS = 'http://www.w3.org/2000/svg';
   const el = (tag, attrs, parent) => { const e = document.createElementNS(NS, tag); Object.entries(attrs).forEach(([k, v]) => e.setAttribute(k, v)); parent?.append(e); return e; };
-  // point where the segment from a box's center towards (tx, ty) leaves the box
+  const center = (n) => [n.x + W / 2, n.y + H / 2];
+  // where the segment from a box's center towards (tx, ty) leaves the box
   const exit = (n, tx, ty) => {
-    const cx = n.x + W / 2, cy = n.y + H / 2, dx = tx - cx, dy = ty - cy;
+    const [cx, cy] = center(n), dx = tx - cx, dy = ty - cy;
     const t = Math.min(Math.abs((W / 2) / (dx || 1e-9)), Math.abs((H / 2) / (dy || 1e-9)));
     return [cx + dx * t, cy + dy * t];
   };
+  svg.setAttribute('viewBox', `0 0 ${VW} ${VH}`);
   const defs = el('defs', {}, svg);
-  const marker = el('marker', { id: 'archArrow', viewBox: '0 0 10 10', refX: '9', refY: '5', markerWidth: '7', markerHeight: '7', orient: 'auto-start-reverse' }, defs);
-  el('path', { d: 'M0,0 L10,5 L0,10 z', class: 'archmap__head' }, marker);
-  const edges = E.map(([a, b, label, both]) => {
+  const pattern = el('pattern', { id: 'archGrid', width: '24', height: '24', patternUnits: 'userSpaceOnUse' }, defs);
+  el('path', { d: 'M24 0H0V24', fill: 'none', class: 'archmap__grid-line' }, pattern);
+  const marker = el('marker', { id: 'archArrow', viewBox: '0 0 10 10', refX: '9', refY: '5', markerWidth: '6', markerHeight: '6', orient: 'auto-start-reverse' }, defs);
+  el('path', { d: 'M0,1 L9,5 L0,9 z', class: 'archmap__head' }, marker);
+  el('rect', { x: 0, y: 0, width: VW, height: VH, fill: 'url(#archGrid)' }, svg);
+
+  const edges = E.map(([a, b, label, kind, both]) => {
     const A = byId[a], B = byId[b];
-    const [x1, y1] = exit(A, B.x + W / 2, B.y + H / 2), [x2, y2] = exit(B, A.x + W / 2, A.y + H / 2);
-    const g = el('g', { class: 'archmap__edge' }, svg);
+    const [x1, y1] = exit(A, ...center(B)), [x2, y2] = exit(B, ...center(A));
+    const g = el('g', { class: `archmap__edge is-${kind}` }, svg);
     const line = el('line', { x1, y1, x2, y2, 'marker-end': 'url(#archArrow)' }, g);
     if (both) line.setAttribute('marker-start', 'url(#archArrow)');
-    const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
-    const t = el('text', { x: mx, y: my - 6, 'text-anchor': 'middle', class: 'archmap__label' }, g);
+    const t = el('text', { x: (x1 + x2) / 2, y: (y1 + y2) / 2 - 6, 'text-anchor': 'middle', class: 'archmap__label' }, g);
     t.textContent = label;
     return { a, b, g };
   });
+
   const info = { pkg: $('#archPkg'), name: $('#archName'), desc: $('#archDesc'), link: $('#archLink') };
+  let selected = null;
+  const select = (n) => {
+    selected = n;
+    svg.classList.add('is-focus');
+    nodes.forEach((m) => { m.g.classList.toggle('is-on', m.n === n); m.g.classList.remove('is-near'); m.g.setAttribute('aria-pressed', String(m.n === n)); });
+    edges.forEach((e) => {
+      const hit = e.a === n.id || e.b === n.id;
+      e.g.classList.toggle('is-on', hit);
+      if (hit) nodes.forEach((m) => { if (m.n.id === (e.a === n.id ? e.b : e.a)) m.g.classList.add('is-near'); });
+    });
+    info.pkg.textContent = n.file ? n.file.split('/')[0] + '/' : 'outside the server';
+    info.name.textContent = n.name;
+    info.desc.textContent = n.desc;
+    info.link.href = n.file ? SRC + n.file : 'docs.html#quick-start';
+    info.link.textContent = n.file ? `Open ${n.label} ↗` : 'Connect a client →';
+  };
   const nodes = N.map((n) => {
-    const a = el('a', { href: SRC + n.file, class: 'archmap__node', tabindex: '0', 'aria-label': `${n.name}: ${n.file}` }, svg);
-    el('rect', { x: n.x, y: n.y, width: W, height: H }, a);
-    const t1 = el('text', { x: n.x + 12, y: n.y + 27, class: 'archmap__name' }, a); t1.textContent = n.name;
-    const t2 = el('text', { x: n.x + 12, y: n.y + 47, class: 'archmap__file' }, a); t2.textContent = n.file.split('/')[1];
-    const on = () => {
-      svg.classList.add('is-focus');
-      nodes.forEach((m) => m.a.classList.toggle('is-on', m.n === n));
-      edges.forEach((e) => {
-        const hit = e.a === n.id || e.b === n.id;
-        e.g.classList.toggle('is-on', hit);
-        if (hit) nodes.forEach((m) => { if (m.n.id === (e.a === n.id ? e.b : e.a)) m.a.classList.add('is-near'); });
-      });
-      info.pkg.textContent = n.file.split('/')[0] + '/';
-      info.name.textContent = n.name;
-      info.desc.textContent = n.desc;
-      info.link.href = SRC + n.file;
-      info.link.textContent = `Open ${n.file.split('/')[1]} ↗`;
-    };
-    a.addEventListener('pointerenter', () => { nodes.forEach((m) => m.a.classList.remove('is-near')); on(); });
-    a.addEventListener('focus', () => { nodes.forEach((m) => m.a.classList.remove('is-near')); on(); });
-    return { n, a };
+    const g = el('g', { class: 'archmap__node', tabindex: '0', role: 'button', 'aria-pressed': 'false', 'aria-label': `${n.name}${n.file ? ', ' + n.file : ''}` }, svg);
+    el('rect', { class: 'box', x: n.x, y: n.y, width: W, height: H, rx: 4 }, g);
+    el('rect', { class: 'tick', x: n.x + W - 14, y: n.y + 8, width: 6, height: 6 }, g);
+    const t1 = el('text', { x: n.x + 12, y: n.y + 25, class: 'archmap__name' }, g); t1.textContent = n.name;
+    const t2 = el('text', { x: n.x + 12, y: n.y + 44, class: 'archmap__file' }, g); t2.textContent = n.label;
+    g.addEventListener('click', () => select(n));
+    g.addEventListener('pointerenter', () => select(n));
+    g.addEventListener('focus', () => select(n));
+    g.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(n); info.link.focus(); } });
+    return { n, g };
   });
-  svg.setAttribute('viewBox', '0 0 810 480');
+  const nodeG = Object.fromEntries(nodes.map((m) => [m.n.id, m.g]));
+
+  // The packet: one command's round trip, at constant speed, pausing inside each component.
+  const route = ['client', 'tcp', 'loop', 'parser', 'disp', 'db', 'disp', 'writer', 'loop', 'tcp', 'client'];
+  const legs = [];
+  for (let i = 0; i + 1 < route.length; i++) {
+    const A = byId[route[i]], B = byId[route[i + 1]];
+    legs.push({ from: center(A), a: exit(A, ...center(B)), b: exit(B, ...center(A)), to: route[i + 1] });
+  }
+  const glow = el('circle', { r: 9, class: 'archmap__pkt-glow', cx: -20, cy: -20 }, svg);
+  const pkt = el('rect', { width: 8, height: 8, class: 'archmap__pkt', x: -20, y: -20 }, svg);
+  const SPEED = 0.32, DWELL = 320; // px per ms, ms inside a box
+  const plan = legs.map((l) => ({ ...l, len: Math.hypot(l.b[0] - l.a[0], l.b[1] - l.a[1]) }));
+  const total = plan.reduce((t, l) => t + l.len / SPEED + DWELL, 0) + 600;
+  let visible = false, t0 = performance.now();
+  const place = (x, y) => { pkt.setAttribute('x', x - 4); pkt.setAttribute('y', y - 4); glow.setAttribute('cx', x); glow.setAttribute('cy', y); };
+  const frame = (now) => {
+    requestAnimationFrame(frame);
+    if (!visible || root.classList.contains('xray')) return;
+    let t = (now - t0) % total, hot = null;
+    for (const l of plan) {
+      const travel = l.len / SPEED;
+      if (t < travel) { const f = t / travel; place(l.a[0] + (l.b[0] - l.a[0]) * f, l.a[1] + (l.b[1] - l.a[1]) * f); break; }
+      t -= travel;
+      if (t < DWELL) { place(l.b[0], l.b[1]); hot = l.to; break; }
+      t -= DWELL;
+    }
+    nodes.forEach((m) => m.g.classList.toggle('is-hot', m.n.id === hot));
+  };
+  if (!reduced) {
+    new IntersectionObserver((e) => { visible = e[0].isIntersecting; }).observe(svg);
+    requestAnimationFrame(frame);
+  } else {
+    place(...exit(byId.client, ...center(byId.tcp)));
+  }
+  void nodeG;
 }
 
 /* =====================================================================
-   11c. Command reference (data in commands.js, checked against the Java)
+   11c. Command explorer: categories, search, examples. Example replies
+        are produced by running the examples through the simulation.
    ===================================================================== */
 {
-  const list = $('#crefList'), search = $('#crefSearch'), count = $('#crefCount');
-  list.innerHTML = REFERENCE.map((c, i) => `
-    <details class="cref__item" data-i="${i}">
-      <summary><span class="cref__name">${c.name}</span><span class="cref__group">${c.group}</span><span class="cref__syn">${esc(c.syntax)}</span></summary>
-      <div class="cref__body">
-        <p>${esc(c.summary)}</p>
-        <dl class="cref__facts">
-          <div><dt>returns</dt><dd>${esc(c.returns)}</dd></div>
-          <div><dt>complexity</dt><dd>${esc(c.complexity)}</dd></div>
-          <div><dt>source</dt><dd><a href="${GROUP_FILES[c.group]}">${GROUP_FILES[c.group].split('/').pop()} ↗</a></dd></div>
-        </dl>
-        <div class="cref__ex"><code>${esc(c.example)}</code>${c.run
-          ? `<button class="btn btn--paper cref__run" type="button" data-i="${i}" aria-label="Run ${esc(c.example)} in the browser console">Run ▸</button>`
-          : '<span class="cref__tag">JAVA ONLY</span>'}</div>
-        ${c.note ? `<p class="cref__note">${esc(c.note)}</p>` : ''}
-      </div>
-    </details>`).join('');
-  const items = $$('.cref__item', list);
-  const hay = REFERENCE.map((c) => [c.name, c.group, c.syntax, c.summary, c.returns, c.complexity].join(' ').toLowerCase());
+  const list = $('#crefList'), search = $('#crefSearch'), count = $('#crefCount'), cats = $('#crefCats');
+
+  // Run every runnable example, in reference order, on a private simulated server (FLUSHALL last).
+  const replies = new Map();
+  {
+    const sim = new MiniServer();
+    const runOne = (c) => {
+      const parts = splitPipeline(c.example).map(tokenize).filter((a) => a && a.length);
+      const rs = parts.map((a) => sim.dispatch(a));
+      replies.set(c.name, { text: rs.map(formatReply).join('\n'), err: rs.some((r) => r.type === 'error') && rs.length === 1 });
+    };
+    REFERENCE.filter((c) => c.run && c.name !== 'FLUSHALL').forEach(runOne);
+    REFERENCE.filter((c) => c.name === 'FLUSHALL').forEach(runOne);
+    REFERENCE.filter((c) => !c.run && c.response).forEach((c) => replies.set(c.name, { text: c.response, err: false }));
+  }
+  const bigO = (s) => (s.match(/O\([^)]*\)/) || [''])[0];
+  const groups = GROUP_ORDER.filter((g) => REFERENCE.some((c) => c.group === g));
+  const idx = (c) => REFERENCE.indexOf(c);
+  list.innerHTML = groups.map((g) => `<section class="cref__group" data-group="${g}"><h3 class="cref__group-h">${g}</h3>` +
+    REFERENCE.filter((c) => c.group === g).map((c) => {
+      const r = replies.get(c.name);
+      return `
+      <details class="cref__item" data-i="${idx(c)}">
+        <summary><span class="cref__name">${c.name}</span><span class="cref__syn">${esc(c.syntax)}</span><span class="cref__cx">${esc(bigO(c.complexity))}</span></summary>
+        <div class="cref__body">
+          <p>${esc(c.summary)}</p>
+          <dl class="cref__facts">
+            <div><dt>returns</dt><dd>${esc(c.returns)}</dd></div>
+            <div><dt>complexity</dt><dd>${esc(c.complexity)}</dd></div>
+            <div><dt>source</dt><dd><a href="${GROUP_FILES[c.group]}">${GROUP_FILES[c.group].split('/').pop()} ↗</a></dd></div>
+          </dl>
+          <div class="cref__ex">
+            <div><p class="k">example request</p><pre>${esc(c.example.split(/;\s*/).join('\n'))}</pre></div>
+            <div><p class="k">${c.run ? 'response · browser simulation' : 'response · Java server'}</p><pre class="res${r?.err ? ' is-err' : ''}">${esc(r?.text ?? '')}</pre></div>
+          </div>
+          <div class="cref__actions">${c.run
+            ? `<button class="btn btn--sm cref__run" type="button" data-i="${idx(c)}" aria-label="Run ${esc(c.example)} in the live console">Run in console ▸</button>`
+            : '<span class="cref__tag">JAVA ONLY</span>'}${c.note ? `<p class="cref__note">${esc(c.note)}</p>` : ''}</div>
+        </div>
+      </details>`;
+    }).join('') + '</section>').join('');
+
+  let group = 'All';
+  cats.innerHTML = ['All', ...groups].map((g) => {
+    const n = g === 'All' ? REFERENCE.length : REFERENCE.filter((c) => c.group === g).length;
+    return `<button type="button" class="cref__cat" data-group="${g}" aria-pressed="${g === 'All'}">${g}<span>${n}</span></button>`;
+  }).join('');
+
+  const items = $$('.cref__item', list), sections = $$('.cref__group', list);
+  const hay = items.map((it) => { const c = REFERENCE[+it.dataset.i]; return [c.name, c.group, c.syntax, c.summary, c.returns, c.complexity].join(' ').toLowerCase(); });
   const filter = () => {
     const q = search.value.trim().toLowerCase();
     let shown = 0;
-    items.forEach((it, i) => { const hit = !q || q.split(/\s+/).every((w) => hay[i].includes(w)); it.hidden = !hit; if (hit) shown++; });
+    items.forEach((it, i) => {
+      const c = REFERENCE[+it.dataset.i];
+      const hit = (group === 'All' || c.group === group) && (!q || q.split(/\s+/).every((w) => hay[i].includes(w)));
+      it.hidden = !hit; if (hit) shown++;
+    });
+    sections.forEach((s) => { s.hidden = !$$('.cref__item', s).some((it) => !it.hidden); });
     count.textContent = `${shown} of ${REFERENCE.length} commands`;
   };
+  cats.addEventListener('click', (e) => {
+    const b = e.target.closest('.cref__cat');
+    if (!b) return;
+    group = b.dataset.group;
+    $$('.cref__cat', cats).forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    filter();
+    list.scrollTop = 0;
+    if (!reduced) list.animate([{ opacity: 0.2, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 260, easing: 'cubic-bezier(.16,1,.3,1)' });
+  });
   search.addEventListener('input', filter);
   list.addEventListener('click', (e) => {
     const b = e.target.closest('.cref__run');
@@ -1271,9 +1469,44 @@ class StepParser {
 }
 
 /* =====================================================================
+   11d. Install tabs (WAI-ARIA tabs pattern) and the active nav link.
+   ===================================================================== */
+{
+  const tabs = $$('#installTabs [role="tab"]');
+  const show = (t, focus) => {
+    tabs.forEach((x) => {
+      const on = x === t;
+      x.setAttribute('aria-selected', String(on));
+      x.tabIndex = on ? 0 : -1;
+      $('#' + x.getAttribute('aria-controls')).hidden = !on;
+    });
+    if (focus) t.focus();
+  };
+  tabs.forEach((t, i) => {
+    t.addEventListener('click', () => show(t));
+    t.addEventListener('keydown', (e) => {
+      const k = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+      if (k === undefined) return;
+      e.preventDefault();
+      show(tabs[(k + tabs.length) % tabs.length], true);
+    });
+  });
+  if (/Win/.test(navigator.platform)) show($('#tab-win'));
+
+  // Every top-level section is observed; sections without a nav link clear the indicator.
+  const links = $$('.bar__nav a[href^="#"]');
+  const io = new IntersectionObserver((entries) => entries.forEach((e) => {
+    if (!e.isIntersecting) return;
+    links.forEach((a) => a.setAttribute('aria-current', String(a.getAttribute('href') === '#' + e.target.id)));
+  }), { rootMargin: '-45% 0px -50% 0px' });
+  $$('main > section').forEach((s) => io.observe(s));
+  $$('.menu__list a').forEach((a) => a.addEventListener('click', () => a.closest('details').removeAttribute('open')));
+}
+
+/* =====================================================================
    12. Misc: write-head reveal for big blocks, copy buttons
    ===================================================================== */
-$$('.console, .stream, .lab, .blpop, .aof, .anatomy, .bench, .inspector, .archmap, .trades, .scope').forEach((el) => el.classList.add('print'));
+$$('.console, .stream, .lab, .blpop, .aof, .anatomy, .bench, .inspector, .archmap, .trades, .scope, .features, .tiles, .cref, .tabs').forEach((el) => el.classList.add('print'));
 $$('.cmd').forEach((c) => {
   const b = $('.copy', c);
   b.addEventListener('click', async () => {
