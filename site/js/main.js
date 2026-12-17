@@ -119,7 +119,7 @@ function runCounter(el) {
 /* =====================================================================
    3. Server log ticker: one line typed at a time, then erased.
    ===================================================================== */
-{
+if (document.querySelector('#ticker')) {
   const el = $('#ticker');
   // Line formats copied from the Java server's Log.info / Log.warn calls; numbers are examples.
   const lines = [
@@ -557,7 +557,7 @@ const packetHtml = (bytes) => {
 const server = new MiniServer();
 let refreshInspector = () => {};
 
-{
+if (document.querySelector('#termOut')) {
   const out = $('#termOut');
   const form = $('#termForm');
   const input = $('#termInput');
@@ -698,7 +698,7 @@ let refreshInspector = () => {};
 /* =====================================================================
    6b. Hero terminal: redis-cli look, same simulated server as the console.
    ===================================================================== */
-{
+if (document.querySelector('#htermOut')) {
   const out = $('#htermOut'), form = $('#htermForm'), input = $('#htermInput');
   const PROMPT = '127.0.0.1:6379> ';
   const history = [];
@@ -811,7 +811,7 @@ class StepParser {
   }
 }
 
-{
+if (document.querySelector('#streamBytes')) {
   const cmds = [['SET', 'user:42', 'ada'], ['GET', 'user:42'], ['INCR', 'hits']];
   const bytes = cmds.map(encodeCommand).join('');
   const ends = new Set();
@@ -875,7 +875,7 @@ class StepParser {
       The volatile set is a dense array + position index, like
       ExpireTable.java, so a random pick is O(1).
    ===================================================================== */
-{
+if (document.querySelector('#expiryCanvas')) {
   const cv = $('#expiryCanvas');
   const ctx = cv.getContext('2d');
   const COLS = 30, ROWS = 20, N = COLS * ROWS;
@@ -989,7 +989,7 @@ class StepParser {
    9. BLPOP: parked clients in a per-key FIFO; a push marks the key ready
       and, after the command finishes, waiters are served in order.
    ===================================================================== */
-{
+if (document.querySelector('#bpClients')) {
   const clientsBox = $('#bpClients'), listBox = $('#bpList'), log = $('#bpLog');
   const waiters = [], items = [];
   let nextClient = 1, nextJob = 1;
@@ -1055,7 +1055,7 @@ class StepParser {
    10. AOF: appended before the reply, fsynced per policy, torn on
        power loss, truncated on replay, compacted by BGREWRITEAOF.
    ===================================================================== */
-{
+if (document.querySelector('#aofTape')) {
   const tape = $('#aofTape'), msg = $('#aofMsg');
   const bWrite = $('#aofWrite'), bCrash = $('#aofCrash'), bRecover = $('#aofRecover'), bRewrite = $('#aofRewrite');
   const stats = { size: $('#aofSize'), synced: $('#aofSynced'), data: $('#aofData') };
@@ -1179,7 +1179,7 @@ class StepParser {
    11. Benchmarks: every figure comes from bench-data.js, which
        scripts/site_bench_data.py generates from bench/results/*.csv.
    ===================================================================== */
-{
+if (document.querySelector('#bench')) {
   const bench = $('#bench'), legend = $('#benchLegend'), caption = $('#benchCaption'), lat = $('#latTable');
   const segs = $$('.bench-ctl .seg');
   const NAMES = Object.keys(BENCH.current.clone.p16);
@@ -1246,7 +1246,7 @@ class StepParser {
 /* =====================================================================
    11a. Benchmark headline tiles, from the same generated data.
    ===================================================================== */
-{
+if (document.querySelector('#benchTiles')) {
   const C = BENCH.current;
   const getP16 = C.clone.p16.GET, getP1 = C.clone.p1.GET, rGetP16 = C.redis.p16.GET;
   const tiles = [
@@ -1263,7 +1263,7 @@ class StepParser {
    11b. Architecture schematic: the Java classes a request passes
         through, with a packet that follows one command end to end.
    ===================================================================== */
-{
+if (document.querySelector('#archSvg')) {
   const svg = $('#archSvg');
   const SRC = 'https://github.com/ManishAdithya/ElZer0/blob/main/src/main/java/io/github/manishadithya/redis/';
   const W = 150, H = 58, VW = 1115, VH = 560;
@@ -1389,7 +1389,7 @@ class StepParser {
    11c. Command explorer: categories, search, examples. Example replies
         are produced by running the examples through the simulation.
    ===================================================================== */
-{
+if (document.querySelector('#crefList')) {
   const list = $('#crefList'), search = $('#crefSearch'), count = $('#crefCount'), cats = $('#crefCats');
 
   // Run every runnable example, in reference order, on a private simulated server (FLUSHALL last).
@@ -1491,7 +1491,7 @@ class StepParser {
       show(tabs[(k + tabs.length) % tabs.length], true);
     });
   });
-  if (/Win/.test(navigator.platform)) show($('#tab-win'));
+  if (/Win/.test(navigator.platform) && $('#tab-win')) show($('#tab-win'));
 
   // Every top-level section is observed; sections without a nav link clear the indicator.
   const links = $$('.bar__nav a[href^="#"]');

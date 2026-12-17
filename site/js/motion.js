@@ -3,6 +3,7 @@
 // shots. Everything degrades to a still, readable page under prefers-reduced-motion, without
 // WebGL, or on small screens.
 import { CHAPTERS, SHOTS, STAGES } from './shots.js';
+import { sound } from './sound.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -13,24 +14,56 @@ const journey = { f: 0, v: 0 };   // shared with the 3D world: where the wheel i
 let worldApi = null;
 let served = 0;   // the visitor's own requests, answered
 
-/* ------------------------------------------------------------ opening */
-// Curtains part, then the server's own startup line types out, in its real log format
-// (server/Log.java), with "browser" in place of a pid because nothing here is a process.
-if (!reduced) root.classList.add('is-opening');
-setTimeout(() => root.classList.remove('is-opening'), 60);
-{
+/* ------------------------------------------------------------ preloader and opening */
+// The film page shows a loader that counts real work (fonts, the 3D module, its first
+// frame); then the curtains part and the server's own startup line types out, in its real
+// log format (server/Log.java), with "browser" in place of a pid: nothing here is a process.
+let markLoaded = () => {};
+const ready = new Promise((resolve) => {
+  const pre = $('#preload');
+  if (!pre) { root.classList.remove('is-loading'); resolve(); return; }
+  const arc = $('#preloadArc'), num = $('#preloadN'), k = $('#preloadK');
+  let target = 8, shown = 0, done = false;
+  const steps = { fonts: 35, world: 40, frame: 17 };
+  const bump = (name, label) => { target += steps[name]; steps[name] = 0; if (label) k.textContent = label; };
+  document.fonts?.ready.then(() => bump('fonts', 'warming up the selector'));
+  markLoaded = (name, label) => bump(name, label);
+  const finish = () => {
+    if (done) return;
+    done = true;
+    k.textContent = 'ready to accept connections';
+    setTimeout(() => {
+      root.classList.add('is-revealing');
+      root.classList.remove('is-loading');
+      resolve();
+      setTimeout(() => root.classList.remove('is-revealing'), 1700);
+    }, 380);
+    setTimeout(() => pre.remove(), 1800);
+  };
+  // the count eases towards the work done so far, by elapsed time (frames may be throttled)
+  let prev = performance.now();
+  const tick = () => {
+    const now = performance.now(), dt = now - prev; prev = now;
+    shown += (Math.min(100, target) - shown) * (reduced ? 1 : 1 - Math.exp(-dt / 110));
+    if (target >= 100 && 100 - shown < 0.6) shown = 100;
+    const n = Math.round(shown);
+    num.textContent = String(n).padStart(2, '0');
+    arc.style.strokeDashoffset = String(100 - shown);
+    if (n >= 100) finish(); else setTimeout(tick, 16);
+  };
+  tick();
+  setTimeout(finish, 6000); // never hold the page hostage
+});
+ready.then(() => {
   const el = $('#boot');
-  if (el) {
-    const d = new Date(), pad = (n, w = 2) => String(n).padStart(w, '0');
-    const line = `browser:M ${pad(d.getDate())} ${d.toLocaleString('en-GB', { month: 'short' })} ${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)} * Ready to accept connections tcp on 127.0.0.1:6379`;
-    if (reduced) el.textContent = line;
-    else {
-      let i = 0;
-      const tick = () => { el.textContent = line.slice(0, i += 3); if (i < line.length) setTimeout(tick, 16); };
-      setTimeout(tick, 900);
-    }
-  }
-}
+  if (!el) return;
+  const d = new Date(), pad = (n, w = 2) => String(n).padStart(w, '0');
+  const line = `browser:M ${pad(d.getDate())} ${d.toLocaleString('en-GB', { month: 'short' })} ${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)} * Ready to accept connections tcp on 127.0.0.1:6379`;
+  if (reduced) { el.textContent = line; return; }
+  let i = 0;
+  const tick = () => { el.textContent = line.slice(0, i += 3); if (i < line.length) setTimeout(tick, 16); };
+  setTimeout(tick, 1100);
+});
 
 /* ------------------------------------------------------------ the world */
 {
@@ -38,14 +71,21 @@ setTimeout(() => root.classList.remove('is-opening'), 60);
   const hasGL = (() => { try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch { return false; } })();
   if (host && canvas && hasGL) {
     import('./loop3d.js')
-      .then((m) => { worldApi = m.startWorld({ canvas, host, labels: $('#loopLabels'), reduced, journey }); host.classList.add('has-gl'); })
-      .catch((e) => { console.warn('3D scene unavailable:', e); host.classList.add('no-gl'); });
-  } else if (host) host.classList.add('no-gl');
+      .then((m) => {
+        markLoaded('world', 'building the ring');
+        worldApi = m.startWorld({ canvas, host, labels: $('#loopLabels'), reduced, journey });
+        host.classList.add('has-gl');
+        requestAnimationFrame(() => requestAnimationFrame(() => markLoaded('frame', 'first frame')));
+      })
+      .catch((e) => { console.warn('3D scene unavailable:', e); host.classList.add('no-gl'); markLoaded('world'); markLoaded('frame'); });
+    host.addEventListener('stage', (e) => sound.stage(e.detail));
+  } else if (host) { host.classList.add('no-gl'); markLoaded('world'); markLoaded('frame'); }
 }
 
 /* ------------------------------------------------------------ chapters, timecode, cuts */
 {
-  const ids = Object.keys(SHOTS).filter((id) => document.getElementById(id));
+  const ids = Object.keys(SHOTS).filter((id) => document.getElementById(id))
+    .sort((x, y) => (document.getElementById(x).compareDocumentPosition(document.getElementById(y)) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
   const n = ids.length;
   // a title card on every chapter: number, and the stage of the loop it films
   ids.forEach((id, i) => {
@@ -100,6 +140,7 @@ setTimeout(() => root.classList.remove('is-opening'), 60);
       current = id;
       if (!first && !reduced) {
         titleCard(ids.indexOf(id), id);
+        sound.cut();
         root.classList.add('is-cut');
         clearTimeout(cutTimer);
         cutTimer = setTimeout(() => root.classList.remove('is-cut'), 650);
@@ -186,7 +227,8 @@ setTimeout(() => root.classList.remove('is-opening'), 60);
       const go = () => {
         if (staticMode) { slides[k].scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'center' }); return; }
         const top = sec.getBoundingClientRect().top + scrollY;
-        scrollTo({ top: top + (k / (n - 1)) * (sec.offsetHeight - innerHeight) + 2, behavior: reduced ? 'auto' : 'smooth' });
+        const y = top + (k / (n - 1)) * (sec.offsetHeight - innerHeight) + 2;
+        if (window.__lenis) window.__lenis.scrollTo(y, { duration: 1.6 }); else scrollTo({ top: y, behavior: reduced ? 'auto' : 'smooth' });
       };
       li.addEventListener('click', go);
       li.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
@@ -268,9 +310,100 @@ if (fine && !reduced) {
     if (e.target.closest('input, textarea, select, .hterm, .term, .console, .cref__item')) return;
     const cx = e.clientX, cy = e.clientY;
     pop(cx, cy, 'PING', 'pop--req');
+    sound.ping();
     ring.classList.add('is-fire');
     setTimeout(() => ring.classList.remove('is-fire'), 300);
-    const reply = () => { served++; pop(cx, cy, '+PONG', 'pop--rep'); window.__repaintHud?.(); };
+    const reply = () => { served++; sound.pong(); pop(cx, cy, '+PONG', 'pop--rep'); window.__repaintHud?.(); };
     if (!(worldApi && worldApi.fire(cx, cy, reply))) setTimeout(reply, 700);
   });
+}
+
+/* ------------------------------------------------------------ choreographed type */
+// Chapter headlines are split into letters that rise into place, staggered, each time the
+// chapter comes into view.
+{
+  const split = (el) => {
+    el.setAttribute('aria-label', el.textContent.replace(/\s+/g, ' ').trim());
+    let i = 0;
+    const walk = (node) => {
+      [...node.childNodes].forEach((n) => {
+        if (n.nodeType === 3) {
+          const frag = document.createDocumentFragment();
+          n.textContent.split(/(\s+)/).forEach((word) => {
+            if (!word) return;
+            if (/^\s+$/.test(word)) { frag.append(' '); return; }
+            const w = document.createElement('span');
+            w.className = 'w';
+            w.setAttribute('aria-hidden', 'true');
+            [...word].forEach((ch) => {
+              const c = document.createElement('span');
+              c.className = 'c';
+              c.textContent = ch;
+              c.style.setProperty('--i', i++);
+              w.append(c);
+            });
+            frag.append(w);
+          });
+          n.replaceWith(frag);
+        } else if (n.nodeType === 1 && n.tagName !== 'BR') walk(n);
+      });
+    };
+    walk(el);
+  };
+  const els = $$('[data-split]');
+  els.forEach(split);
+  if (reduced) els.forEach((el) => el.classList.add('in'));
+  else {
+    const io = new IntersectionObserver((entries) => entries.forEach((e) => e.target.classList.toggle('in', e.isIntersecting)),
+      { threshold: 0.35 });
+    ready.then(() => els.forEach((el) => io.observe(el)));
+  }
+}
+
+/* ------------------------------------------------------------ smooth, weighted scrolling */
+// Inertial scrolling (Lenis) on mouse and trackpad; native scrolling on touch and under
+// reduced motion. Scroll areas inside the page keep their own native scrolling.
+if (fine && !reduced) {
+  import('https://cdn.jsdelivr.net/npm/lenis@1.1.20/dist/lenis.mjs').then(({ default: Lenis }) => {
+    const scrollsItself = (node) => {
+      for (let n = node; n && n !== document.body; n = n.parentElement) {
+        if (n.nodeType !== 1) continue;
+        const st = getComputedStyle(n);
+        if (/(auto|scroll)/.test(st.overflowY + st.overflowX) && (n.scrollHeight > n.clientHeight + 1 || n.scrollWidth > n.clientWidth + 1)) return true;
+      }
+      return false;
+    };
+    const lenis = new Lenis({ lerp: 0.085, wheelMultiplier: 0.9, prevent: scrollsItself });
+    window.__lenis = lenis;
+    root.classList.add('lenis-on');
+    const raf = (t) => { lenis.raf(t); requestAnimationFrame(raf); };
+    requestAnimationFrame(raf);
+    // in-page links glide
+    document.addEventListener('click', (e) => {
+      const a = e.target.closest('a[href^="#"]');
+      if (!a || a.getAttribute('href').length < 2) return;
+      const t = document.querySelector(a.getAttribute('href'));
+      if (!t) return;
+      e.preventDefault();
+      lenis.scrollTo(t, { offset: -60, duration: 1.6 });
+      history.pushState(null, '', a.getAttribute('href'));
+    });
+  }).catch((e) => console.warn('Smooth scrolling unavailable:', e));
+}
+
+/* ------------------------------------------------------------ sound toggle */
+{
+  const btn = $('#sound');
+  if (btn) {
+    const paintBtn = () => { btn.setAttribute('aria-pressed', String(sound.on)); btn.classList.toggle('is-on', sound.on); };
+    const toggle = async () => { await sound.set(!sound.on); paintBtn(); };
+    btn.addEventListener('click', toggle);
+    addEventListener('keydown', (e) => {
+      if ((e.key === 'm' || e.key === 'M') && !e.target.closest('input, textarea, select, [contenteditable]')) toggle();
+    });
+    // a visitor who turned sound on before gets it back at their first interaction
+    if (sound.wanted()) addEventListener('pointerdown', () => { if (!sound.on) toggle(); }, { once: true });
+    const feed = () => { sound.speed(journey.speed || 0); requestAnimationFrame(feed); };
+    requestAnimationFrame(feed);
+  }
 }

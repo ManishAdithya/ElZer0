@@ -18,11 +18,11 @@
   <header class="bar">
     <a class="bar__brand" href="index.html" aria-label="ElZer0 home"><span class="logo" aria-hidden="true"><i></i></span>ElZer0</a>
     <nav class="bar__nav" aria-label="Primary">
-      <a href="index.html#overview">Overview</a>
-      <a href="index.html#architecture">Architecture</a>
-      <a href="index.html#benchmarks">Benchmarks</a>
-      <a href="index.html#commands">Commands</a>
-      <a href="docs.html" aria-current="true">Documentation</a>
+      <a href="index.html">Film</a>
+      <a href="lab.html">Lab</a>
+      <a href="lab.html#benchmarks">Benchmarks</a>
+      <a href="lab.html#commands">Commands</a>
+      <a href="docs.html" aria-current="page">Docs</a>
     </nav>
     <div class="bar__end">
       <a class="bar__gh" href="https://github.com/ManishAdithya/ElZer0" aria-label="ElZer0 on GitHub">
@@ -173,13 +173,13 @@ java -jar target/redis-clone.jar --bind 0.0.0.0</code></pre>
 
       <section class="doc" id="commands">
         <h2>Supported commands</h2>
-        <p>All <span id="cmdCount">58</span> commands registered by <code>CommandRegistry</code>, with their syntax and time complexity. The <a href="index.html#commands">command explorer</a> has descriptions, return values and runnable examples.</p>
+        <p>All <span id="cmdCount">58</span> commands registered by <code>CommandRegistry</code>, with their syntax and time complexity. The <a href="lab.html#commands">command explorer</a> has descriptions, return values and runnable examples.</p>
         <div id="cmdTables"></div>
       </section>
 
       <section class="doc" id="architecture">
         <h2>Architecture</h2>
-        <p>The source lives in five packages under <code>io.github.manishadithya.redis</code>. The <a href="index.html#architecture">interactive schematic</a> follows one request through them.</p>
+        <p>The source lives in five packages under <code>io.github.manishadithya.redis</code>. The <a href="lab.html#architecture">interactive schematic</a> follows one request through them.</p>
         <div class="doc__table"><table class="mono">
           <thead><tr><th>Package</th><th>Responsibility</th><th>Main classes</th></tr></thead>
           <tbody>
@@ -236,7 +236,7 @@ scripts/benchmark.sh 200000 mylabel</code></pre>
           <li>50 clients; 4 benchmark threads (<code>THREADS</code>) for pipelined runs; ElZer0 runs with <code>-Xms1g -Xmx1g</code> (<code>JAVA_OPTS</code>) and gets one warm-up pass for the JIT.</li>
           <li>With <code>--threads</code>, redis-benchmark measures in 250 ms steps, so pipelined results move in steps of about 7%.</li>
         </ul>
-        <p>The published numbers, with hardware details, are on the <a href="index.html#benchmarks">benchmarks section</a>; the raw files are in <a href="https://github.com/ManishAdithya/ElZer0/tree/main/bench/results">bench/results</a>. Memory use has not been measured.</p>
+        <p>The published numbers, with hardware details, are on the <a href="lab.html#benchmarks">benchmarks section</a>; the raw files are in <a href="https://github.com/ManishAdithya/ElZer0/tree/main/bench/results">bench/results</a>. Memory use has not been measured.</p>
       </section>
 
       <section class="doc" id="testing">

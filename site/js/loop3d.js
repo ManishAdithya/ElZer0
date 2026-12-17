@@ -49,6 +49,7 @@ export function startWorld({ canvas, host, labels, reduced, journey }) {
       new THREE.LineBasicMaterial({ color: 0x3a4357, transparent: true, opacity: 0.9 })));
   }
 
+  const wasPassing = STAGES.map(() => false);
   const stageNodes = STAGES.map((name, i) => {
     const a = stageAngle(i);
     const m = new THREE.Mesh(new THREE.SphereGeometry(0.055, 16, 16), new THREE.MeshBasicMaterial({ color: WHITE.clone() }));
@@ -131,7 +132,7 @@ export function startWorld({ canvas, host, labels, reduced, journey }) {
     bloom.setSize(W, H);
     camera.aspect = W / H;
     camera.updateProjectionMatrix();
-    anchors = sections.map((s) => ({ id: s.id, top: s.getBoundingClientRect().top + scrollY - H * 0.5 }));
+    anchors = sections.map((s) => ({ id: s.id, top: s.getBoundingClientRect().top + scrollY - H * 0.5 })).sort((x, y) => x.top - y.top);
     anchors[0].top = -Infinity;
   };
   measure();
@@ -175,6 +176,7 @@ export function startWorld({ canvas, host, labels, reduced, journey }) {
   const angDiff = (a, b) => { let d = norm(b - a); if (d > Math.PI) d -= TAU; return d; };
   const tmp = new THREE.Vector3(), v2 = new THREE.Vector3(), ring = new THREE.Vector3(), look = new THREE.Vector3();
   const start = performance.now();
+  let introStart = start;
   let last = start, lastSpawn = 0, phase = 0, raf = 0, shotId = '', lastCa = Math.PI / 2, speed = 0;
   const spawn = (now) => {
     const q = P.find((x) => x.s === 0);
@@ -202,6 +204,7 @@ export function startWorld({ canvas, host, labels, reduced, journey }) {
     const shot = currentShot();
     // scroll speed is load: the thread spins up, the lens widens, the picture splits
     speed += (Math.min(1, Math.abs(journey.v || 0) / 4000) - speed) * 0.12;
+    journey.speed = speed;
     camera.fov = 38 + speed * 16;
     camera.updateProjectionMatrix();
     rgb.uniforms.amount.value = speed * 0.0045;
@@ -209,7 +212,8 @@ export function startWorld({ canvas, host, labels, reduced, journey }) {
     if (shot.id !== shotId) { shotId = shot.id; host.dispatchEvent(new CustomEvent('shot', { detail: shot.id })); }
 
     // opening: dolly in from far away on first load
-    const intro = reduced ? 1 : Math.min(1, (now - start) / 2600);
+    if (document.documentElement.classList.contains('is-loading')) introStart = now; // the dolly waits for the preloader
+    const intro = reduced ? 1 : Math.min(1, (now - introStart) / 2600);
     const ie = 1 - Math.pow(1 - intro, 4);
 
     px += (tx - px) * 0.05; py += (ty - py) * 0.05;
@@ -245,6 +249,8 @@ export function startWorld({ canvas, host, labels, reduced, journey }) {
     const pulse = Math.sin(now / 300);
     stageNodes.forEach((s, i) => {
       const passing = norm(s.a - ca) < 0.5;
+      if (passing && !wasPassing[i]) host.dispatchEvent(new CustomEvent('stage', { detail: i }));
+      wasPassing[i] = passing;
       const focusW = Math.min(1, (shot.focusA === i ? 1 - shot.k : 0) + (shot.focusB === i ? shot.k : 0) + (i === jStage ? shot.jw : 0));
       s.m.material.color.copy(passing || focusW > 0.5 ? ORANGE : WHITE);
       s.m.scale.setScalar(1 + (passing ? 0.8 : 0) + focusW * 1.4);

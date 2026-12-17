@@ -27,6 +27,14 @@ export const SHOTS = {
   commands: focusShot(3, { dim: 0.8 }),
   limits: S({ cam: [0, 0, 17], tilt: -0.9, scale: 0.7, dim: 0.66, spawn: 140 }),
   'get-started': focusShot(0, { dim: 0.62 }),
+  // the film's own chapters
+  thread: S({ cam: [0, 0, 19], tilt: -0.85, scale: 0.62, dim: 0.42, spawn: 30, period: 3000 }),
+  memory: S({ cam: [0, 7.6, 2.4], tilt: -1.52, scale: 1.25, dim: 0.5, spawn: 90 }),
+  persist: focusShot(4, { cam: [0, 0.4, 5.4], dim: 0.48, period: 6000 }),
+  speed: S({ cam: [0, 0.3, 8.2], tilt: -0.28, scale: 1.1, dim: 0.5, period: 700, spawn: 14 }),
+  enter: focusShot(0, { cam: [0, 0.2, 4.6], dim: 0.45 }),
+  // the Lab's opening: the whole loop from above
+  lab: S({ cam: [0, 10.5, 0.01], tilt: -1.5707, scale: 1.05, dim: 0.5, spawn: 60 }),
 };
 
 // What each chapter is about, for the title cards and the timecode.
@@ -34,4 +42,5 @@ export const CHAPTERS = {
   overview: 'cold open', loop: 'one trip', features: 'the keyspace', console: 'read', stream: 'parse',
   expiry: 'cron · expiry', blocking: 'execute · blocked', aof: 'aof flush', architecture: 'the whole loop',
   benchmarks: 'full speed', commands: 'execute', limits: 'one thread', 'get-started': 'select() · you',
+  thread: 'one thread', memory: 'memory', persist: 'aof', speed: 'full speed', enter: 'select() · you', lab: 'the lab',
 };
