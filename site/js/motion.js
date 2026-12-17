@@ -260,72 +260,49 @@ if (fine && !reduced) {
 // 3D loop, waits on the ring until the thread serves it, and the reply comes back to the
 // point you clicked as +PONG.
 if (fine && !reduced) {
-  // The cursor is a terminal caret: a solid block that inverts what is under it and blinks
-  // when you rest, with the command you would send riding beside it. Over anything you can
-  // act on, the caret becomes four corner brackets that snap round that element.
+  // The cursor is liquid: a chain of orange drops pulled through a "goo" filter, so they
+  // stretch, drip and merge back as you move, like data flowing through memory. Over a
+  // button or link, the drops pool underneath it.
   root.classList.add('has-cur');
-  const caret = document.createElement('div'), label = document.createElement('div'), frame = document.createElement('div');
-  caret.className = 'caret';
-  label.className = 'caret-cmd mono';
-  frame.className = 'caret-frame';
-  frame.innerHTML = '<i></i><i></i><i></i><i></i>';
-  [caret, label, frame].forEach((el) => el.setAttribute('aria-hidden', 'true'));
-  document.body.append(frame, caret, label);
-
-  const HOT = 'a, button, summary, [role="button"], [role="tab"], label, .slide, .archmap__node, .chip, .seg, .lab-index a';
-  // what you would send: links GET their path, buttons EXEC their label, the rest PINGs
-  const command = (el) => {
-    if (!el) return 'PING';
-    if (el.matches('a')) {
-      const href = el.getAttribute('href') || '';
-      if (/^https?:/.test(href)) return 'GET ' + new URL(href).hostname.replace('www.', '');
-      if (href.startsWith('#')) return 'GET ' + href;
-      return 'GET /' + href.replace(/^\.?\/?/, '').replace('.html', '').replace('index', '') || 'GET /';
-    }
-    if (el.matches('.slide')) return 'READ slide';
-    if (el.matches('.archmap__node')) return 'INSPECT';
-    const t = (el.getAttribute('aria-label') || el.textContent || '').trim().split(/\s+/).slice(0, 2).join(' ').toLowerCase();
-    return 'EXEC ' + (t.length > 18 ? t.slice(0, 18) + '…' : t || 'button');
-  };
-
-  let x = innerWidth / 2, y = innerHeight / 2, lx = x, ly = y, hot = null, still = 0, lastMove = performance.now();
-  const fr = { x: x - 14, y: y - 14, w: 28, h: 28 }; // the frame eases towards its target
+  const goo = document.createElement('div');
+  goo.className = 'goo';
+  goo.setAttribute('aria-hidden', 'true');
+  goo.innerHTML = '<svg width="0" height="0"><filter id="gooFilter"><feGaussianBlur in="SourceGraphic" stdDeviation="5"/><feColorMatrix values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -10"/></filter></svg>';
+  document.body.appendChild(goo);
+  const N = 7;
+  const drops = Array.from({ length: N }, (_, i) => {
+    const d = document.createElement('i');
+    const size = 22 - i * 2.2;
+    d.style.width = d.style.height = size + 'px';
+    d.style.margin = `${-size / 2}px 0 0 ${-size / 2}px`;
+    goo.appendChild(d);
+    return { d, x: innerWidth / 2, y: innerHeight / 2 };
+  });
+  const HOT = 'a, button, summary, [role="button"], [role="tab"], label, .chip, .seg, .lab-index a, .archmap__node';
+  let x = innerWidth / 2, y = innerHeight / 2, hot = null;
   addEventListener('pointermove', (e) => {
-    x = e.clientX; y = e.clientY; lastMove = performance.now();
-    const h = e.target.closest?.(HOT) || null;
-    const overText = !!e.target.closest?.('input, textarea, select, [contenteditable]');
-    root.classList.toggle('cur-text', overText);
-    if (h !== hot) {
-      hot = h;
-      label.textContent = command(h);
-      root.classList.toggle('cur-hot', !!h);
-    }
+    x = e.clientX; y = e.clientY;
+    const h = e.target.closest?.(HOT);
+    // pool only under things the size of a control, not under whole panels
+    hot = h && h.getBoundingClientRect().width < 420 ? h : null;
+    root.classList.toggle('cur-text', !!e.target.closest?.('input, textarea, select, [contenteditable]'));
   }, { passive: true });
-  label.textContent = 'PING';
   document.addEventListener('pointerleave', () => root.classList.add('cur-out'));
   document.addEventListener('pointerenter', () => root.classList.remove('cur-out'));
-
-  const follow = (now) => {
-    lx += (x - lx) * 0.2; ly += (y - ly) * 0.2;
-    caret.style.transform = `translate(${x}px, ${y}px)`;
-    label.style.transform = `translate(${lx.toFixed(1)}px, ${ly.toFixed(1)}px)`;
-    // frame target: the hovered element's box, or a small square round the caret
-    let t;
-    if (hot && hot.isConnected) {
-      const r = hot.getBoundingClientRect();
-      t = { x: r.left - 6, y: r.top - 6, w: r.width + 12, h: r.height + 12 };
-    } else t = { x: x - 14, y: y - 14, w: 28, h: 28 };
-    const k = hot ? 0.24 : 0.3;
-    fr.x += (t.x - fr.x) * k; fr.y += (t.y - fr.y) * k; fr.w += (t.w - fr.w) * k; fr.h += (t.h - fr.h) * k;
-    frame.style.transform = `translate(${fr.x.toFixed(1)}px, ${fr.y.toFixed(1)}px)`;
-    frame.style.width = fr.w.toFixed(1) + 'px';
-    frame.style.height = fr.h.toFixed(1) + 'px';
-    root.classList.toggle('cur-still', now - lastMove > 700);
+  addEventListener('pointerdown', () => root.classList.add('cur-down'));
+  addEventListener('pointerup', () => root.classList.remove('cur-down'));
+  const follow = () => {
+    const r = hot && hot.isConnected ? hot.getBoundingClientRect() : null;
+    drops.forEach((p, i) => {
+      let tx, ty, k;
+      if (r) { tx = r.left + r.width * (0.12 + (i / (N - 1)) * 0.76); ty = r.bottom + 3; k = 0.16; }
+      else { tx = i ? drops[i - 1].x : x; ty = i ? drops[i - 1].y : y; k = 0.45 - i * 0.035; }
+      p.x += (tx - p.x) * k; p.y += (ty - p.y) * k;
+      p.d.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px)`;
+    });
     requestAnimationFrame(follow);
   };
   requestAnimationFrame(follow);
-  addEventListener('pointerdown', () => { root.classList.add('cur-down'); });
-  addEventListener('pointerup', () => { root.classList.remove('cur-down'); });
 
   const pop = (cx, cy, text, cls) => {
     const el = document.createElement('div');
