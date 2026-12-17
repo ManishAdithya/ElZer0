@@ -9,7 +9,9 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const fine = matchMedia('(pointer: fine)').matches;
 const root = document.documentElement;
-const journey = { f: 0 };   // shared with the 3D world: where the wheel is
+const journey = { f: 0, v: 0 };   // shared with the 3D world: where the wheel is, and scroll speed (px/s)
+let worldApi = null;
+let served = 0;   // the visitor's own requests, answered
 
 /* ------------------------------------------------------------ opening */
 // Curtains part, then the server's own startup line types out, in its real log format
@@ -36,7 +38,7 @@ setTimeout(() => root.classList.remove('is-opening'), 60);
   const hasGL = (() => { try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch { return false; } })();
   if (host && canvas && hasGL) {
     import('./loop3d.js')
-      .then((m) => { m.startWorld({ canvas, host, labels: $('#loopLabels'), reduced, journey }); host.classList.add('has-gl'); })
+      .then((m) => { worldApi = m.startWorld({ canvas, host, labels: $('#loopLabels'), reduced, journey }); host.classList.add('has-gl'); })
       .catch((e) => { console.warn('3D scene unavailable:', e); host.classList.add('no-gl'); });
   } else if (host) host.classList.add('no-gl');
 }
@@ -57,6 +59,22 @@ setTimeout(() => root.classList.remove('is-opening'), 60);
   });
 
   const hud = $('#hud');
+  // a full-screen title between the letterbox bars at every cut
+  const card = document.createElement('div');
+  card.className = 'titlecard';
+  card.setAttribute('aria-hidden', 'true');
+  document.body.appendChild(card);
+  let cardTimer = 0;
+  const titleCard = (i, id) => {
+    const st = SHOTS[id].focus;
+    card.innerHTML = `<span class="mono">CH ${String(i + 1).padStart(2, '0')}${st >= 0 ? ` · stage ${st + 1}/${STAGES.length}` : ''}</span><b>${CHAPTERS[id]}</b>`;
+    card.classList.remove('show');
+    void card.offsetWidth;
+    card.classList.add('show');
+    clearTimeout(cardTimer);
+    cardTimer = setTimeout(() => card.classList.remove('show'), 1200);
+  };
+  window.__repaintHud = () => paint();
   let current = '';
   const tc = () => {
     // film time from scroll position, at 24 frames a second
@@ -67,7 +85,7 @@ setTimeout(() => root.classList.remove('is-opening'), 60);
   const paint = () => {
     if (!hud) return;
     const i = Math.max(0, ids.indexOf(current));
-    hud.innerHTML = `<span class="hud__rec"></span>CH ${String(i + 1).padStart(2, '0')}/${String(n).padStart(2, '0')} <b>${CHAPTERS[current] || ''}</b> <span>${tc()}</span>`;
+    hud.innerHTML = `<span class="hud__rec"></span>CH ${String(i + 1).padStart(2, '0')}/${String(n).padStart(2, '0')} <b>${CHAPTERS[current] || ''}</b>${served ? ` <em>you · ${served} PONG</em>` : ''} <span>${tc()}</span>`;
   };
   // the chapter is the last section whose top has passed the middle of the screen
   // (or the last one, at the very bottom of the page)
@@ -81,6 +99,7 @@ setTimeout(() => root.classList.remove('is-opening'), 60);
       const first = !current;
       current = id;
       if (!first && !reduced) {
+        titleCard(ids.indexOf(id), id);
         root.classList.add('is-cut');
         clearTimeout(cutTimer);
         cutTimer = setTimeout(() => root.classList.remove('is-cut'), 650);
@@ -195,5 +214,63 @@ if (fine && !reduced) {
       b.style.translate = `${((e.clientX - r.left) / r.width - 0.5) * 8}px ${((e.clientY - r.top) / r.height - 0.5) * 6}px`;
     });
     b.addEventListener('pointerleave', () => { b.style.translate = ''; });
+  });
+}
+
+/* ------------------------------------------------------------ scroll speed is load */
+{
+  let y = scrollY, t = performance.now();
+  addEventListener('scroll', () => {
+    const now = performance.now(), dt = Math.max(8, now - t);
+    journey.v = ((scrollY - y) / dt) * 1000;
+    y = scrollY; t = now;
+  }, { passive: true });
+  const decay = () => { journey.v *= 0.86; requestAnimationFrame(decay); };
+  if (!reduced) requestAnimationFrame(decay);
+}
+
+/* ------------------------------------------------------------ the visitor is a client */
+// A cursor that is a client of the server. A click sends PING: the request flies into the
+// 3D loop, waits on the ring until the thread serves it, and the reply comes back to the
+// point you clicked as +PONG.
+if (fine && !reduced) {
+  root.classList.add('has-cur');
+  const dot = document.createElement('div'), ring = document.createElement('div');
+  dot.className = 'cur'; ring.className = 'cur-ring';
+  dot.setAttribute('aria-hidden', 'true'); ring.setAttribute('aria-hidden', 'true');
+  document.body.append(dot, ring);
+  let x = innerWidth / 2, yy = innerHeight / 2, rx = x, ry = yy;
+  addEventListener('pointermove', (e) => {
+    x = e.clientX; yy = e.clientY;
+    const hot = e.target.closest?.('a, button, summary, [role="button"], input, label, .slide, .archmap__node');
+    ring.classList.toggle('is-hot', !!hot);
+  }, { passive: true });
+  document.addEventListener('pointerleave', () => { dot.style.opacity = ring.style.opacity = '0'; });
+  document.addEventListener('pointerenter', () => { dot.style.opacity = ring.style.opacity = ''; });
+  const follow = () => {
+    rx += (x - rx) * 0.18; ry += (yy - ry) * 0.18;
+    dot.style.transform = `translate(${x}px, ${yy}px)`;
+    ring.style.transform = `translate(${rx.toFixed(1)}px, ${ry.toFixed(1)}px)`;
+    requestAnimationFrame(follow);
+  };
+  requestAnimationFrame(follow);
+
+  const pop = (cx, cy, text, cls) => {
+    const el = document.createElement('div');
+    el.className = `pop ${cls}`;
+    el.setAttribute('aria-hidden', 'true');
+    el.style.left = cx + 'px'; el.style.top = cy + 'px';
+    el.innerHTML = `<i></i><span class="mono">${text}</span>`;
+    document.body.appendChild(el);
+    setTimeout(() => el.remove(), 1200);
+  };
+  addEventListener('click', (e) => {
+    if (e.target.closest('input, textarea, select, .hterm, .term, .console, .cref__item')) return;
+    const cx = e.clientX, cy = e.clientY;
+    pop(cx, cy, 'PING', 'pop--req');
+    ring.classList.add('is-fire');
+    setTimeout(() => ring.classList.remove('is-fire'), 300);
+    const reply = () => { served++; pop(cx, cy, '+PONG', 'pop--rep'); window.__repaintHud?.(); };
+    if (!(worldApi && worldApi.fire(cx, cy, reply))) setTimeout(reply, 700);
   });
 }

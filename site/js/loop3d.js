@@ -11,6 +11,8 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { RGBShiftShader } from 'three/addons/shaders/RGBShiftShader.js';
 import { STAGES, SHOTS, stageAngle, spinFor } from './shots.js';
 
 const TAU = Math.PI * 2;
@@ -107,12 +109,16 @@ export function startWorld({ canvas, host, labels, reduced, journey }) {
   pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
   pGeo.setAttribute('color', new THREE.BufferAttribute(pCol, 3));
   scene.add(new THREE.Points(pGeo, new THREE.PointsMaterial({ size: 0.11, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })));
-  const P = Array.from({ length: MAX }, () => ({ s: 0, t: 0, a: 0, c: 0, from: new THREE.Vector3(), p: new THREE.Vector3() }));
+  const P = Array.from({ length: MAX }, () => ({ s: 0, t: 0, a: 0, c: 0, from: new THREE.Vector3(), p: new THREE.Vector3(), home: null, cb: null }));
 
   const composer = new EffectComposer(renderer);
   composer.addPass(new RenderPass(scene, camera));
   const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.75, 0.5, 0.12);
   composer.addPass(bloom);
+  // scrolling fast tears the picture apart, like a lens at speed
+  const rgb = new ShaderPass(RGBShiftShader);
+  rgb.uniforms.amount.value = 0;
+  composer.addPass(rgb);
   composer.addPass(new OutputPass());
 
   // ---------------------------------------------------------------- shots along the page
@@ -169,17 +175,37 @@ export function startWorld({ canvas, host, labels, reduced, journey }) {
   const angDiff = (a, b) => { let d = norm(b - a); if (d > Math.PI) d -= TAU; return d; };
   const tmp = new THREE.Vector3(), v2 = new THREE.Vector3(), ring = new THREE.Vector3(), look = new THREE.Vector3();
   const start = performance.now();
-  let last = start, lastSpawn = 0, phase = 0, raf = 0, shotId = '';
+  let last = start, lastSpawn = 0, phase = 0, raf = 0, shotId = '', lastCa = Math.PI / 2, speed = 0;
   const spawn = (now) => {
     const q = P.find((x) => x.s === 0);
     if (!q) return;
     q.s = 1; q.t = now; q.c = (Math.random() * CLIENTS) | 0; q.a = Math.random() * TAU;
+    q.home = null; q.cb = null;
     world.localToWorld(q.from.copy(clients[q.c]));
+  };
+  // the visitor as a client: a request from a point on the screen, answered back to it
+  const fire = (clientX, clientY, onReply) => {
+    const q = P.find((x) => x.s === 0);
+    if (!q) return false;
+    const ndc = new THREE.Vector3((clientX / W) * 2 - 1, -(clientY / H) * 2 + 1, 0.5).unproject(camera);
+    const dir = ndc.sub(camera.position).normalize();
+    q.s = 1; q.t = performance.now(); q.c = 0;
+    q.a = lastCa - 2.2; // lands ahead of the thread, which serves it moments after it arrives
+    q.from.copy(camera.position).addScaledVector(dir, 4);
+    q.home = q.from.clone();
+    q.cb = onReply;
+    return true;
   };
 
   const frame = (now) => {
     const dt = Math.min(64, now - last); last = now;
     const shot = currentShot();
+    // scroll speed is load: the thread spins up, the lens widens, the picture splits
+    speed += (Math.min(1, Math.abs(journey.v || 0) / 4000) - speed) * 0.12;
+    camera.fov = 38 + speed * 16;
+    camera.updateProjectionMatrix();
+    rgb.uniforms.amount.value = speed * 0.0045;
+    bloom.strength = 0.75 + speed * 0.7;
     if (shot.id !== shotId) { shotId = shot.id; host.dispatchEvent(new CustomEvent('shot', { detail: shot.id })); }
 
     // opening: dolly in from far away on first load
@@ -200,9 +226,10 @@ export function startWorld({ canvas, host, labels, reduced, journey }) {
     host.style.setProperty('--intro', ie.toFixed(3));
 
     // the thread: free-running, except in the journey where it rides to the slide's stage
-    phase += dt / shot.period;
+    phase += (dt / shot.period) * (1 + speed * 5);
     const free = Math.PI / 2 - phase * TAU;
     const ca = free + angDiff(free, stageAngle(journey.f)) * shot.jw;
+    lastCa = ca;
     cursor.position.set(Math.cos(ca) * R, Math.sin(ca) * R, 0);
     for (let i = 0; i < TRAIL; i++) {
       const a = ca + (i / TRAIL) * 1.25 * (1 - shot.jw * 0.7);
@@ -248,9 +275,9 @@ export function startWorld({ canvas, host, labels, reduced, journey }) {
         if (norm(q.a - ca) < 0.09 || now - q.t > 9000) { q.s = 3; q.t = now; q.from.copy(q.p); }
       } else if (q.s === 3) {
         const k = Math.min(1, (now - q.t) / 1100);
-        q.p.lerpVectors(q.from, world.localToWorld(tmp.copy(clients[q.c])), k * k);
-        col = BLUE; alpha = 1 - k * 0.6;
-        if (k >= 1) q.s = 0;
+        q.p.lerpVectors(q.from, q.home || world.localToWorld(tmp.copy(clients[q.c])), k * k);
+        col = BLUE; alpha = q.home ? 1 : 1 - k * 0.6;
+        if (k >= 1) { q.s = 0; if (q.cb) { const cb = q.cb; q.cb = null; cb(); } }
       }
       if (q.s === 0) { pPos.set([0, 0, -999], i * 3); continue; }
       pPos.set([q.p.x, q.p.y, q.p.z], i * 3);
@@ -276,5 +303,5 @@ export function startWorld({ canvas, host, labels, reduced, journey }) {
       if (!document.hidden) { cancelAnimationFrame(raf); last = performance.now(); raf = requestAnimationFrame(loopFrame); }
     });
   }
-  return { remeasure: measure };
+  return { remeasure: measure, fire };
 }

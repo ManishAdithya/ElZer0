@@ -1257,3 +1257,54 @@ body:has(.world) .foot__links { justify-content: center; }
   .film__grain, .hud__rec, .world__fallback-dot { animation: none !important; }
   .print.is-waiting { opacity: 1; }
 }
+
+/* ------------------------------------------------------------ the page rolls over the loop */
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) and (min-width: 900px) {
+    main > .sec {
+      animation: drum-in linear both, drum-out linear both;
+      animation-timeline: view(), view();
+      animation-range: entry 0% entry 100%, exit 0% exit 100%;
+      transform-origin: 50% 50%;
+    }
+  }
+}
+@keyframes drum-in { from { transform: perspective(1800px) rotateX(-22deg) translateZ(-220px); opacity: 0.2; } to { transform: none; opacity: 1; } }
+@keyframes drum-out { from { transform: none; opacity: 1; } to { transform: perspective(1800px) rotateX(22deg) translateZ(-220px); opacity: 0.2; } }
+
+/* ------------------------------------------------------------ the visitor is a client */
+html.has-cur, html.has-cur a, html.has-cur button, html.has-cur summary, html.has-cur [role="button"], html.has-cur label { cursor: none; }
+.cur, .cur-ring { position: fixed; left: 0; top: 0; z-index: 70; pointer-events: none; transition: opacity 0.2s; }
+.cur { width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px var(--accent); }
+.cur-ring {
+  width: 34px; height: 34px; margin: -17px 0 0 -17px; border-radius: 50%; border: 1px solid rgba(238, 241, 246, 0.45);
+  transition: width 0.25s var(--ease-out), height 0.25s var(--ease-out), margin 0.25s var(--ease-out), border-color 0.25s, opacity 0.2s;
+}
+.cur-ring.is-hot { width: 56px; height: 56px; margin: -28px 0 0 -28px; border-color: var(--accent); }
+.cur-ring.is-fire { border-color: var(--accent); width: 18px; height: 18px; margin: -9px 0 0 -9px; }
+.pop { position: fixed; z-index: 69; pointer-events: none; }
+.pop i { position: absolute; left: 0; top: 0; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; border: 1px solid currentColor; animation: pop-ring 0.9s var(--ease-out) both; }
+.pop span { position: absolute; left: 14px; top: -22px; font-size: 11px; letter-spacing: 0.06em; white-space: nowrap; animation: pop-text 1.1s var(--ease-out) both; }
+.pop--req { color: var(--accent); }
+.pop--rep { color: var(--accent-2); }
+.pop--rep span { font-size: 13px; font-weight: 500; text-shadow: 0 0 12px var(--accent-2); }
+@keyframes pop-ring { from { transform: scale(0.4); opacity: 1; } to { transform: scale(7); opacity: 0; } }
+@keyframes pop-text { from { transform: translateY(8px); opacity: 0; } 20% { transform: none; opacity: 1; } 75% { opacity: 1; } to { transform: translateY(-14px); opacity: 0; } }
+.hud em { font-style: normal; color: var(--accent-2); }
+
+/* ------------------------------------------------------------ title cards between the bars */
+.titlecard {
+  position: fixed; inset: 0; z-index: 59; pointer-events: none;
+  display: grid; place-content: center; justify-items: center; gap: 14px; text-align: center; opacity: 0;
+  background: radial-gradient(ellipse 70% 50% at 50% 50%, rgba(6, 7, 10, 0.92), rgba(6, 7, 10, 0.55));
+}
+.titlecard span { font-size: 12px; letter-spacing: 0.3em; text-transform: uppercase; color: var(--accent); }
+.titlecard b {
+  font-family: var(--f-display); font-weight: 500; font-size: clamp(42px, 8vw, 128px); letter-spacing: -0.05em; line-height: 1;
+  color: var(--text); text-shadow: 0 0 40px rgba(6, 7, 10, 0.9);
+}
+.titlecard.show { animation: title-card 1.2s var(--ease-out) both; }
+.titlecard.show b { animation: title-track 1.2s var(--ease-out) both; }
+@keyframes title-card { 0% { opacity: 0; } 15% { opacity: 1; } 70% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes title-track { from { letter-spacing: 0.2em; filter: blur(12px); } 40% { filter: blur(0); } to { letter-spacing: -0.05em; } }
+@media (max-width: 900px) { .titlecard { display: none; } }
