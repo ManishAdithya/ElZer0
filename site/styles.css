@@ -1389,9 +1389,8 @@ html.has-cur, html.has-cur * { cursor: none !important; }
 html.has-cur.cur-text input, html.has-cur.cur-text textarea, html.has-cur.cur-text select, html.has-cur.cur-text [contenteditable] { cursor: text !important; }
 .goo { position: fixed; inset: 0; z-index: 90; pointer-events: none; filter: url(#gooFilter); transition: opacity 0.25s; }
 .goo svg { position: absolute; }
-.goo i { position: absolute; left: 0; top: 0; border-radius: 50%; background: var(--accent); transition: scale 0.25s var(--ease-out), background 0.2s; }
-html.cur-hot .goo i:first-of-type { scale: 1.35; background: var(--text); }
-html.cur-hot .goo i:not(:first-of-type) { scale: 0; transition-duration: 0.12s; }
+.goo i { position: absolute; left: 0; top: 0; border-radius: 50%; background: var(--accent); transition: scale 0.25s var(--ease-out); }
+html.cur-hot .goo i { scale: 0; transition-duration: 0.12s; } /* over a control, its own hover state is the feedback */
 html.cur-down .goo i:first-of-type { scale: 0.7; }
 html.is-loading .goo { opacity: 0; }
 html.cur-text .goo, html.cur-out .goo { opacity: 0; }
