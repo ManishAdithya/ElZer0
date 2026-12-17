@@ -12,7 +12,6 @@ const fine = matchMedia('(pointer: fine)').matches;
 const root = document.documentElement;
 const journey = { f: 0, v: 0 };   // shared with the 3D world: where the wheel is, and scroll speed (px/s)
 let worldApi = null;
-let served = 0;   // the visitor's own requests, answered
 
 /* ------------------------------------------------------------ preloader and opening */
 // The film page shows a loader that counts real work (fonts, the 3D module, its first
@@ -110,11 +109,10 @@ ready.then(() => {
   const paint = () => {
     if (!hud) return;
     const i = Math.max(0, ids.indexOf(current));
-    hud.innerHTML = `<span class="hud__rec"></span>CH ${String(i + 1).padStart(2, '0')}/${String(n).padStart(2, '0')} <b>${CHAPTERS[current] || ''}</b>${served ? ` <em>you · ${served} PONG</em>` : ''} <span>${tc()}</span>`;
+    hud.innerHTML = `<span class="hud__rec"></span>CH ${String(i + 1).padStart(2, '0')}/${String(n).padStart(2, '0')} <b>${CHAPTERS[current] || ''}</b> <span>${tc()}</span>`;
   };
   // the chapter is the last section whose top has passed the middle of the screen
   // (or the last one, at the very bottom of the page)
-  let cutTimer = 0;
   const els = ids.map((id) => document.getElementById(id));
   const update = () => {
     let id = ids[0];
@@ -125,9 +123,6 @@ ready.then(() => {
       current = id;
       if (!first && !reduced) {
         sound.cut();
-        root.classList.add('is-cut');
-        clearTimeout(cutTimer);
-        cutTimer = setTimeout(() => root.classList.remove('is-cut'), 650);
       }
     }
     paint();
@@ -255,15 +250,12 @@ if (fine && !reduced) {
   if (!reduced) requestAnimationFrame(decay);
 }
 
-/* ------------------------------------------------------------ the visitor is a client */
-// A cursor that is a client of the server. A click sends PING: the request flies into the
-// 3D loop, waits on the ring until the thread serves it, and the reply comes back to the
-// point you clicked as +PONG.
+/* ------------------------------------------------------------ the cursor */
+// Liquid: a chain of orange drops pulled through a "goo" filter, so they stretch, drip and
+// merge back as you move, like data flowing through memory. Over something you can click,
+// the chain gathers into one drop. Hidden until the pointer first moves.
 if (fine && !reduced) {
-  // The cursor is liquid: a chain of orange drops pulled through a "goo" filter, so they
-  // stretch, drip and merge back as you move, like data flowing through memory. Over a
-  // button or link, the drops pool underneath it.
-  root.classList.add('has-cur');
+  root.classList.add('has-cur', 'cur-out');
   const goo = document.createElement('div');
   goo.className = 'goo';
   goo.setAttribute('aria-hidden', 'true');
@@ -276,51 +268,36 @@ if (fine && !reduced) {
     d.style.width = d.style.height = size + 'px';
     d.style.margin = `${-size / 2}px 0 0 ${-size / 2}px`;
     goo.appendChild(d);
-    return { d, x: innerWidth / 2, y: innerHeight / 2 };
+    return { d, x: 0, y: 0 };
   });
-  const HOT = 'a, button, summary, [role="button"], [role="tab"], label, .chip, .seg, .lab-index a, .archmap__node';
-  let x = innerWidth / 2, y = innerHeight / 2, hot = null;
+  const HOT = 'a, button, summary, [role="button"], [role="tab"], label, .chip, .seg, .archmap__node';
+  let x = 0, y = 0, hot = false, seen = false;
   addEventListener('pointermove', (e) => {
     x = e.clientX; y = e.clientY;
-    const h = e.target.closest?.(HOT);
-    // pool only under things the size of a control, not under whole panels
-    hot = h && h.getBoundingClientRect().width < 420 ? h : null;
+    if (!seen) { // first movement: start every drop at the pointer, then show it
+      seen = true;
+      drops.forEach((p) => { p.x = x; p.y = y; });
+      root.classList.remove('cur-out');
+    }
+    hot = !!e.target.closest?.(HOT);
+    root.classList.toggle('cur-hot', hot);
     root.classList.toggle('cur-text', !!e.target.closest?.('input, textarea, select, [contenteditable]'));
   }, { passive: true });
   document.addEventListener('pointerleave', () => root.classList.add('cur-out'));
-  document.addEventListener('pointerenter', () => root.classList.remove('cur-out'));
+  document.addEventListener('pointerenter', () => { if (seen) root.classList.remove('cur-out'); });
   addEventListener('pointerdown', () => root.classList.add('cur-down'));
   addEventListener('pointerup', () => root.classList.remove('cur-down'));
   const follow = () => {
-    const r = hot && hot.isConnected ? hot.getBoundingClientRect() : null;
     drops.forEach((p, i) => {
-      let tx, ty, k;
-      if (r) { tx = r.left + r.width * (0.12 + (i / (N - 1)) * 0.76); ty = r.bottom + 3; k = 0.16; }
-      else { tx = i ? drops[i - 1].x : x; ty = i ? drops[i - 1].y : y; k = 0.45 - i * 0.035; }
+      // over a control every drop heads for the pointer and they merge into one
+      const tx = hot || !i ? x : drops[i - 1].x, ty = hot || !i ? y : drops[i - 1].y;
+      const k = hot ? 0.3 : 0.45 - i * 0.035;
       p.x += (tx - p.x) * k; p.y += (ty - p.y) * k;
       p.d.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px)`;
     });
     requestAnimationFrame(follow);
   };
   requestAnimationFrame(follow);
-
-  const pop = (cx, cy, text, cls) => {
-    const el = document.createElement('div');
-    el.className = `pop ${cls}`;
-    el.setAttribute('aria-hidden', 'true');
-    el.style.left = cx + 'px'; el.style.top = cy + 'px';
-    el.innerHTML = `<i></i><span class="mono">${text}</span>`;
-    document.body.appendChild(el);
-    setTimeout(() => el.remove(), 1200);
-  };
-  addEventListener('click', (e) => {
-    if (e.target.closest('input, textarea, select, .hterm, .term, .console, .cref__item')) return;
-    const cx = e.clientX, cy = e.clientY;
-    pop(cx, cy, 'PING', 'pop--req');
-    sound.ping();
-    const reply = () => { served++; sound.pong(); pop(cx, cy, '+PONG', 'pop--rep'); window.__repaintHud?.(); };
-    if (!(worldApi && worldApi.fire(cx, cy, reply))) setTimeout(reply, 700);
-  });
 }
 
 /* ------------------------------------------------------------ choreographed type */
