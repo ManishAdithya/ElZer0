@@ -15,6 +15,18 @@
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
+  <!-- the world: one 3D event loop behind the whole page; each section is a shot of it -->
+  <div class="world" id="world" aria-hidden="true">
+    <canvas class="world__gl" id="loopGL"></canvas>
+    <svg class="world__fallback" viewBox="0 0 400 400">
+      <ellipse cx="200" cy="200" rx="170" ry="70" fill="none" stroke="currentColor" stroke-opacity="0.5"/>
+      <circle class="world__fallback-dot" r="6" cx="200" cy="130"/>
+    </svg>
+    <div class="world__shade"></div>
+    <div class="world__labels" id="loopLabels"></div>
+  </div>
+  <div class="film" aria-hidden="true"><i class="film__bar film__bar--top"></i><i class="film__bar film__bar--bottom"></i><i class="film__grain"></i></div>
+  <p class="hud mono" id="hud" aria-hidden="true"></p>
 
   <!-- ================================================================ navigation -->
   <header class="bar">
@@ -69,14 +81,6 @@
   <main id="main">
     <!-- ============================================================== hero -->
     <section class="hero" id="overview">
-      <div class="hero__stage" id="heroStage">
-        <canvas class="hero__gl" id="loopGL" aria-hidden="true"></canvas>
-        <div class="hero__labels" id="loopLabels" aria-hidden="true"></div>
-        <svg class="hero__fallback" viewBox="0 0 400 400" aria-hidden="true">
-          <ellipse cx="200" cy="200" rx="170" ry="70" fill="none" stroke="currentColor" stroke-opacity="0.5"/>
-          <circle class="hero__fallback-dot" r="6" cx="200" cy="130"/>
-        </svg>
-      </div>
       <p class="boot mono" id="boot" aria-hidden="true"></p>
       <div class="hero__inner">
         <div class="hero__copy">
@@ -115,6 +119,7 @@
           <div class="journey__bar" aria-hidden="true"><i id="jBar"></i></div>
         </header>
 
+        <div class="journey__stage">
         <div class="journey__track" id="jTrack">
           <article class="slide" data-i="0">
             <div class="slide__copy">
@@ -231,6 +236,7 @@
             </div>
           </article>
         </div>
+      </div>
       </div>
     </section>
 

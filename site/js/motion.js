@@ -1,55 +1,107 @@
-// Motion for the event-loop design: the 3D hero, the pinned journey round the loop,
-// tilt on cards and magnetic buttons. Everything degrades to a still, readable page
-// under prefers-reduced-motion, without WebGL, or on small screens.
+// The film around the page: one 3D world of the event loop behind every section, a wheel of
+// slides that turns with the ring, chapter title cards, a timecode and letterbox cuts between
+// shots. Everything degrades to a still, readable page under prefers-reduced-motion, without
+// WebGL, or on small screens.
+import { CHAPTERS, SHOTS, STAGES } from './shots.js';
+
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const fine = matchMedia('(pointer: fine)').matches;
+const root = document.documentElement;
+const journey = { f: 0 };   // shared with the 3D world: where the wheel is
 
-/* ------------------------------------------------------------ boot line */
-// The server's own startup line, in its real log format (see server/Log.java), with
-// "browser" in place of the pid because nothing here is a real process.
+/* ------------------------------------------------------------ opening */
+// Curtains part, then the server's own startup line types out, in its real log format
+// (server/Log.java), with "browser" in place of a pid because nothing here is a process.
+if (!reduced) root.classList.add('is-opening');
+setTimeout(() => root.classList.remove('is-opening'), 60);
 {
   const el = $('#boot');
   if (el) {
-    const d = new Date();
-    const pad = (n, w = 2) => String(n).padStart(w, '0');
-    const mon = d.toLocaleString('en-GB', { month: 'short' });
-    const line = `browser:M ${pad(d.getDate())} ${mon} ${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)} * Ready to accept connections tcp on 127.0.0.1:6379`;
+    const d = new Date(), pad = (n, w = 2) => String(n).padStart(w, '0');
+    const line = `browser:M ${pad(d.getDate())} ${d.toLocaleString('en-GB', { month: 'short' })} ${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)} * Ready to accept connections tcp on 127.0.0.1:6379`;
     if (reduced) el.textContent = line;
     else {
       let i = 0;
       const tick = () => { el.textContent = line.slice(0, i += 3); if (i < line.length) setTimeout(tick, 16); };
-      setTimeout(tick, 250);
+      setTimeout(tick, 900);
     }
   }
 }
 
-/* ------------------------------------------------------------ 3D hero */
+/* ------------------------------------------------------------ the world */
 {
-  const host = $('#heroStage'), canvas = $('#loopGL');
-  const hero = $('.hero');
-  const hasGL = (() => {
-    try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch { return false; }
-  })();
+  const host = $('#world'), canvas = $('#loopGL');
+  const hasGL = (() => { try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch { return false; } })();
   if (host && canvas && hasGL) {
     import('./loop3d.js')
-      .then((m) => { m.startLoop3D({ canvas, host, labels: $('#loopLabels'), reduced }); hero.classList.add('has-gl'); })
-      .catch((e) => { console.warn('3D scene unavailable:', e); hero.classList.add('no-gl'); });
-  } else if (hero) {
-    hero.classList.add('no-gl');
-  }
+      .then((m) => { m.startWorld({ canvas, host, labels: $('#loopLabels'), reduced, journey }); host.classList.add('has-gl'); })
+      .catch((e) => { console.warn('3D scene unavailable:', e); host.classList.add('no-gl'); });
+  } else if (host) host.classList.add('no-gl');
 }
 
-/* ------------------------------------------------------------ the journey */
+/* ------------------------------------------------------------ chapters, timecode, cuts */
+{
+  const ids = Object.keys(SHOTS).filter((id) => document.getElementById(id));
+  const n = ids.length;
+  // a title card on every chapter: number, and the stage of the loop it films
+  ids.forEach((id, i) => {
+    const head = $(`#${CSS.escape(id)} .sec__head`);
+    if (!head) return;
+    const stage = SHOTS[id].focus;
+    const card = document.createElement('p');
+    card.className = 'chap mono';
+    card.innerHTML = `<span>CH ${String(i + 1).padStart(2, '0')}</span><b>${CHAPTERS[id]}</b>${stage >= 0 ? `<i>stage ${stage + 1} / ${STAGES.length}</i>` : ''}`;
+    head.prepend(card);
+  });
+
+  const hud = $('#hud');
+  let current = '';
+  const tc = () => {
+    // film time from scroll position, at 24 frames a second
+    const frames = Math.floor(scrollY / 3), ff = frames % 24, s = Math.floor(frames / 24);
+    const p = (x) => String(x).padStart(2, '0');
+    return `${p(Math.floor(s / 3600))}:${p(Math.floor(s / 60) % 60)}:${p(s % 60)}:${p(ff)}`;
+  };
+  const paint = () => {
+    if (!hud) return;
+    const i = Math.max(0, ids.indexOf(current));
+    hud.innerHTML = `<span class="hud__rec"></span>CH ${String(i + 1).padStart(2, '0')}/${String(n).padStart(2, '0')} <b>${CHAPTERS[current] || ''}</b> <span>${tc()}</span>`;
+  };
+  // the chapter is the last section whose top has passed the middle of the screen
+  // (or the last one, at the very bottom of the page)
+  let cutTimer = 0;
+  const els = ids.map((id) => document.getElementById(id));
+  const update = () => {
+    let id = ids[0];
+    els.forEach((el, i) => { if (el.getBoundingClientRect().top <= innerHeight / 2) id = ids[i]; });
+    if (innerHeight + scrollY >= document.documentElement.scrollHeight - 4) id = ids[ids.length - 1];
+    if (id !== current) {
+      const first = !current;
+      current = id;
+      if (!first && !reduced) {
+        root.classList.add('is-cut');
+        clearTimeout(cutTimer);
+        cutTimer = setTimeout(() => root.classList.remove('is-cut'), 650);
+      }
+    }
+    paint();
+  };
+  update();
+  let hudRaf = 0;
+  addEventListener('scroll', () => { if (!hudRaf) hudRaf = requestAnimationFrame(() => { hudRaf = 0; update(); }); }, { passive: true });
+}
+
+/* ------------------------------------------------------------ the journey: a wheel on the loop */
 {
   const sec = $('#loop'), track = $('#jTrack');
   if (sec && track) {
     const slides = $$('.slide', track);
     const steps = $$('#jSteps li');
     const bar = $('#jBar');
-    const n = slides.length;
-    let active = -1, staticMode = false, raf = 0;
+    const n = slides.length, slot = 360 / n;
+    let active = -1, staticMode = false, raf = 0, radius = 0;
 
     // slide 02: the real RESP bytes of SET user:7 ada, one cell per byte
     const bytesEl = $('#jBytes');
@@ -78,24 +130,28 @@ const fine = matchMedia('(pointer: fine)').matches;
       sec.classList.toggle('is-static', staticMode);
       if (staticMode) {
         track.style.transform = '';
-        slides.forEach((s) => { s.style.removeProperty('--d'); s.style.removeProperty('--ad'); });
-        // in the stacked layout, the slide nearest the middle of the screen is active
+        slides.forEach((s) => { s.style.transform = ''; s.style.removeProperty('--ad'); });
         let best = 0, bestD = Infinity;
         slides.forEach((s, k) => { const r = s.getBoundingClientRect(); const d = Math.abs(r.top + r.height / 2 - innerHeight / 2); if (d < bestD) { bestD = d; best = k; } });
         setActive(best);
+        journey.f = Math.min(best, STAGES.length);
         if (bar) bar.style.transform = `scaleX(${(best + 1) / n})`;
         return;
       }
       const r = sec.getBoundingClientRect();
       const p = Math.min(1, Math.max(0, -r.top / Math.max(1, r.height - innerHeight)));
-      const f = p * (n - 1);
-      const step = slides[0].offsetWidth + parseFloat(getComputedStyle(track).columnGap || '0');
-      track.style.transform = `translate3d(${(-f * step).toFixed(1)}px, 0, 0)`;
+      // ease between slides so each one settles, then turns on
+      const raw = p * (n - 1), base = Math.floor(raw), t = raw - base;
+      const e = Math.min(1, Math.max(0, (t - 0.2) / 0.6));
+      const f = Math.min(n - 1, base + e * e * (3 - 2 * e));
+      journey.f = f;
+      const w = slides[0].offsetWidth;
+      radius = (w / 2) / Math.tan(Math.PI / n) * 1.12;
+      track.style.transform = `translateZ(${(-radius).toFixed(1)}px) rotateY(${(-f * slot).toFixed(3)}deg)`;
       slides.forEach((s, k) => {
-        const d = k - f;
-        s.style.setProperty('--d', d.toFixed(3));
-        s.style.setProperty('--ad', Math.min(2, Math.abs(d)).toFixed(3));
-        s.classList.toggle('is-rest', Math.abs(d) < 0.02); // flat at rest, so text stays crisp
+        let d = Math.abs(k - f); d = Math.min(d, n - d);
+        s.style.transform = `rotateY(${(k * slot).toFixed(3)}deg) translateZ(${radius.toFixed(1)}px)`;
+        s.style.setProperty('--ad', Math.min(2.5, d).toFixed(3));
       });
       setActive(Math.round(f));
       if (bar) bar.style.transform = `scaleX(${p.toFixed(4)})`;
@@ -105,7 +161,6 @@ const fine = matchMedia('(pointer: fine)').matches;
     addEventListener('resize', schedule);
     layout();
 
-    // clicking a step jumps to that slide
     steps.forEach((li, k) => {
       li.tabIndex = 0;
       li.setAttribute('role', 'button');
@@ -122,8 +177,7 @@ const fine = matchMedia('(pointer: fine)').matches;
 
 /* ------------------------------------------------------------ tilt and light on cards */
 if (fine && !reduced) {
-  const cards = $$('.feat, .tiles > *, .spec-box, .anatomy > *, .trades > *');
-  cards.forEach((c) => {
+  $$('.feat, .tiles > *, .spec-box, .anatomy > *, .trades > *').forEach((c) => {
     c.classList.add('tilt');
     c.addEventListener('pointermove', (e) => {
       const r = c.getBoundingClientRect();
@@ -135,8 +189,6 @@ if (fine && !reduced) {
     });
     c.addEventListener('pointerleave', () => { c.style.setProperty('--rx', '0deg'); c.style.setProperty('--ry', '0deg'); });
   });
-
-  // buttons lean towards the pointer
   $$('.btn').forEach((b) => {
     b.addEventListener('pointermove', (e) => {
       const r = b.getBoundingClientRect();

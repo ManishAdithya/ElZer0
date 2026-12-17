@@ -1,0 +1,37 @@
+// The film's shot list. Each section of the page is one camera shot of the 3D event loop,
+// framed on the stage of RedisServer's loop that the section is about. Kept apart from the
+// WebGL code so the page can label its chapters even when WebGL is unavailable.
+export const STAGES = ['select()', 'read', 'parse', 'execute', 'aof flush', 'write'];
+const TAU = Math.PI * 2;
+export const stageAngle = (i) => Math.PI / 2 - (i / STAGES.length) * TAU; // clockwise from the top
+// ring rotation that brings stage f (fractional) to the front, nearest the camera
+export const spinFor = (f) => -Math.PI + (f / STAGES.length) * TAU;
+
+// focus: the section's stage (-1: none). dim: darkening behind the content.
+// period: ms per trip round the loop. spawn: ms between new requests.
+const S = (o) => ({ cam: [0, 0, 10.5], look: [0, 0, 0], tilt: -1.08, x: 0, lift: 0, scale: 1, spin: 0,
+  period: 4200, spawn: 80, focus: -1, dim: 0.55, shadeL: 0, labels: 0, ...o });
+const focusShot = (i, o = {}) => S({ focus: i, spin: spinFor(i), cam: [0, 0.6, 6.2], look: [0, -1.2, 0], tilt: -1.22, dim: 0.62, ...o });
+
+export const SHOTS = {
+  overview: S({ x: 'hero', lift: 0.35, scale: 0.84, dim: 0, shadeL: 1, labels: 1, spawn: 70 }),
+  loop: S({ journey: true, cam: [0, 1.1, 7.4], look: [0, -0.6, 0], tilt: -1.3, dim: 0.3, spawn: 90 }),
+  features: S({ cam: [0, 8.2, 2.2], tilt: -1.52, scale: 1.1, dim: 0.74, spawn: 60 }),
+  console: focusShot(1),
+  stream: focusShot(2),
+  expiry: S({ cam: [0, 3.2, 3.6], tilt: -1.38, scale: 1.2, dim: 0.66, spawn: 120 }),
+  blocking: focusShot(3, { period: 5200 }),
+  aof: focusShot(4, { period: 6000 }),
+  architecture: S({ cam: [0, 10.5, 0.01], tilt: -1.5707, scale: 0.95, dim: 0.8, spawn: 70 }),
+  benchmarks: S({ cam: [0, 0.4, 8.8], tilt: -0.32, scale: 1.05, dim: 0.66, period: 900, spawn: 22 }),
+  commands: focusShot(3, { dim: 0.8 }),
+  limits: S({ cam: [0, 0, 17], tilt: -0.9, scale: 0.7, dim: 0.66, spawn: 140 }),
+  'get-started': focusShot(0, { dim: 0.62 }),
+};
+
+// What each chapter is about, for the title cards and the timecode.
+export const CHAPTERS = {
+  overview: 'cold open', loop: 'one trip', features: 'the keyspace', console: 'read', stream: 'parse',
+  expiry: 'cron · expiry', blocking: 'execute · blocked', aof: 'aof flush', architecture: 'the whole loop',
+  benchmarks: 'full speed', commands: 'execute', limits: 'one thread', 'get-started': 'select() · you',
+};
