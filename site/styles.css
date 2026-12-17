@@ -1387,9 +1387,9 @@ html.xray .chapter__facts li, html.xray .lab-index a { border-color: rgba(255, 1
 /* ------------------------------------------------------------ the cursor: liquid */
 html.has-cur, html.has-cur * { cursor: none !important; }
 html.has-cur.cur-text input, html.has-cur.cur-text textarea, html.has-cur.cur-text select, html.has-cur.cur-text [contenteditable] { cursor: text !important; }
-.goo { position: fixed; inset: 0; z-index: 90; pointer-events: none; filter: url(#gooFilter); transition: opacity 0.25s; }
+.goo { position: fixed; left: 0; top: 0; width: 320px; height: 320px; z-index: 90; pointer-events: none; filter: url(#gooFilter); transition: opacity 0.25s; will-change: transform; contain: strict; }
 .goo svg { position: absolute; }
-.goo i { position: absolute; left: 0; top: 0; border-radius: 50%; background: var(--accent); transition: scale 0.25s var(--ease-out); }
+.goo i { position: absolute; left: 0; top: 0; border-radius: 50%; will-change: transform; background: var(--accent); transition: scale 0.25s var(--ease-out); }
 html.cur-out .goo { transition: none; }
 /* over a control the drops step aside and the normal hand pointer shows exactly where you are */
 html.cur-hot .goo i { scale: 0; transition-duration: 0.12s; }

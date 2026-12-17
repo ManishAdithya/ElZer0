@@ -278,7 +278,7 @@ if (fine && !reduced) {
       // first movement, or back from outside the window: the drops appear where the
       // pointer is, instead of sliding over from where they were last seen
       seen = true;
-      drops.forEach((p) => { p.x = x; p.y = y; p.d.style.transform = `translate(${x}px, ${y}px)`; });
+      drops.forEach((p) => { p.x = x; p.y = y; });
       root.classList.remove('cur-out');
     }
     hot = !!e.target.closest?.(HOT);
@@ -289,13 +289,25 @@ if (fine && !reduced) {
   addEventListener('blur', () => root.classList.add('cur-out'));
   addEventListener('pointerdown', () => root.classList.add('cur-down'));
   addEventListener('pointerup', () => root.classList.remove('cur-down'));
-  const follow = () => {
+  // The goo filter is costly per pixel, so it runs on a small box that travels with the
+  // drops rather than on the whole screen; drops are placed inside that box. Easing is by
+  // elapsed time, so the motion stays even when frames are dropped.
+  const BOX = 320, HALF = BOX / 2;
+  let prev = performance.now();
+  const follow = (now) => {
+    const dt = Math.min(50, now - prev); prev = now;
     drops.forEach((p, i) => {
-      // over a control every drop heads for the pointer and they merge into one
       const tx = hot || !i ? x : drops[i - 1].x, ty = hot || !i ? y : drops[i - 1].y;
-      const k = hot ? 0.3 : 0.45 - i * 0.035;
+      // the lead drop sits exactly on the pointer; the tail follows at 0.45 down to 0.27 a frame
+      // at 60 fps, scaled to the real frame time
+      const rate = !i ? 1 : hot ? 0.3 : 0.48 - i * 0.035;
+      const k = 1 - Math.pow(1 - rate, dt / 16.67);
       p.x += (tx - p.x) * k; p.y += (ty - p.y) * k;
-      p.d.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px)`;
+    });
+    const cx = drops[0].x, cy = drops[0].y;
+    goo.style.transform = `translate3d(${(cx - HALF).toFixed(2)}px, ${(cy - HALF).toFixed(2)}px, 0)`;
+    drops.forEach((p) => {
+      p.d.style.transform = `translate3d(${(p.x - cx + HALF).toFixed(2)}px, ${(p.y - cy + HALF).toFixed(2)}px, 0)`;
     });
     requestAnimationFrame(follow);
   };
