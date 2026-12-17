@@ -4,6 +4,7 @@
 // WebGL, or on small screens.
 import { CHAPTERS, SHOTS, STAGES } from './shots.js';
 import { sound } from './sound.js';
+import { startCursor } from './cursor.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -251,68 +252,8 @@ if (fine && !reduced) {
 }
 
 /* ------------------------------------------------------------ the cursor */
-// Liquid: a chain of orange drops pulled through a "goo" filter, so they stretch, drip and
-// merge back as you move, like data flowing through memory. Over something you can click,
-// the chain gathers into one drop. Hidden until the pointer first moves.
-if (fine && !reduced) {
-  root.classList.add('has-cur', 'cur-out');
-  const goo = document.createElement('div');
-  goo.className = 'goo';
-  goo.setAttribute('aria-hidden', 'true');
-  goo.innerHTML = '<svg width="0" height="0"><filter id="gooFilter"><feGaussianBlur in="SourceGraphic" stdDeviation="5"/><feColorMatrix values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -10"/></filter></svg>';
-  document.body.appendChild(goo);
-  const N = 7;
-  const drops = Array.from({ length: N }, (_, i) => {
-    const d = document.createElement('i');
-    const size = 22 - i * 2.2;
-    d.style.width = d.style.height = size + 'px';
-    d.style.margin = `${-size / 2}px 0 0 ${-size / 2}px`;
-    goo.appendChild(d);
-    return { d, x: 0, y: 0 };
-  });
-  const HOT = 'a, button, summary, [role="button"], [role="tab"], label, .chip, .seg, .archmap__node';
-  let x = 0, y = 0, hot = false, seen = false;
-  addEventListener('pointermove', (e) => {
-    x = e.clientX; y = e.clientY;
-    if (!seen || root.classList.contains('cur-out')) {
-      // first movement, or back from outside the window: the drops appear where the
-      // pointer is, instead of sliding over from where they were last seen
-      seen = true;
-      drops.forEach((p) => { p.x = x; p.y = y; });
-      root.classList.remove('cur-out');
-    }
-    hot = !!e.target.closest?.(HOT);
-    root.classList.toggle('cur-hot', hot);
-    root.classList.toggle('cur-text', !!e.target.closest?.('input, textarea, select, [contenteditable]'));
-  }, { passive: true });
-  document.addEventListener('pointerleave', () => root.classList.add('cur-out'));
-  addEventListener('blur', () => root.classList.add('cur-out'));
-  addEventListener('pointerdown', () => root.classList.add('cur-down'));
-  addEventListener('pointerup', () => root.classList.remove('cur-down'));
-  // The goo filter is costly per pixel, so it runs on a small box that travels with the
-  // drops rather than on the whole screen; drops are placed inside that box. Easing is by
-  // elapsed time, so the motion stays even when frames are dropped.
-  const BOX = 320, HALF = BOX / 2;
-  let prev = performance.now();
-  const follow = (now) => {
-    const dt = Math.min(50, now - prev); prev = now;
-    drops.forEach((p, i) => {
-      const tx = hot || !i ? x : drops[i - 1].x, ty = hot || !i ? y : drops[i - 1].y;
-      // the lead drop sits exactly on the pointer; the tail follows at 0.45 down to 0.27 a frame
-      // at 60 fps, scaled to the real frame time
-      const rate = !i ? 1 : hot ? 0.3 : 0.48 - i * 0.035;
-      const k = 1 - Math.pow(1 - rate, dt / 16.67);
-      p.x += (tx - p.x) * k; p.y += (ty - p.y) * k;
-    });
-    const cx = drops[0].x, cy = drops[0].y;
-    goo.style.transform = `translate3d(${(cx - HALF).toFixed(2)}px, ${(cy - HALF).toFixed(2)}px, 0)`;
-    drops.forEach((p) => {
-      p.d.style.transform = `translate3d(${(p.x - cx + HALF).toFixed(2)}px, ${(p.y - cy + HALF).toFixed(2)}px, 0)`;
-    });
-    requestAnimationFrame(follow);
-  };
-  requestAnimationFrame(follow);
-}
+// A liquid drop with a tapering tail, on one canvas (see cursor.js). Mouse and trackpad only.
+if (fine && !reduced) startCursor();
 
 /* ------------------------------------------------------------ choreographed type */
 // Chapter headlines are split into letters that rise into place, staggered, each time the
