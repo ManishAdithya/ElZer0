@@ -274,9 +274,11 @@ if (fine && !reduced) {
   let x = 0, y = 0, hot = false, seen = false;
   addEventListener('pointermove', (e) => {
     x = e.clientX; y = e.clientY;
-    if (!seen) { // first movement: start every drop at the pointer, then show it
+    if (!seen || root.classList.contains('cur-out')) {
+      // first movement, or back from outside the window: the drops appear where the
+      // pointer is, instead of sliding over from where they were last seen
       seen = true;
-      drops.forEach((p) => { p.x = x; p.y = y; });
+      drops.forEach((p) => { p.x = x; p.y = y; p.d.style.transform = `translate(${x}px, ${y}px)`; });
       root.classList.remove('cur-out');
     }
     hot = !!e.target.closest?.(HOT);
@@ -284,7 +286,7 @@ if (fine && !reduced) {
     root.classList.toggle('cur-text', !!e.target.closest?.('input, textarea, select, [contenteditable]'));
   }, { passive: true });
   document.addEventListener('pointerleave', () => root.classList.add('cur-out'));
-  document.addEventListener('pointerenter', () => { if (seen) root.classList.remove('cur-out'); });
+  addEventListener('blur', () => root.classList.add('cur-out'));
   addEventListener('pointerdown', () => root.classList.add('cur-down'));
   addEventListener('pointerup', () => root.classList.remove('cur-down'));
   const follow = () => {
