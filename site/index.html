@@ -5,12 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ElZer0 — a Redis-compatible in-memory data store in Java</title>
   <meta name="description" content="ElZer0: a Redis-compatible in-memory data store built from scratch in Java 21 with java.nio. RESP2, 58 commands, AOF persistence, pub/sub and transactions, with no runtime dependencies.">
-  <meta name="theme-color" content="#080808">
+  <meta name="theme-color" content="#06070a">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300..800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@400;500;600&family=Inter+Tight:wght@400;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='10' fill='%23080808'/><rect x='14' y='14' width='36' height='36' rx='4' fill='none' stroke='%23C6FF00' stroke-width='5'/><rect x='27' y='27' width='10' height='10' fill='%23C6FF00'/></svg>">
+  <script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }</script>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%2306070a'/><circle cx='32' cy='32' r='17' fill='none' stroke='%23eef1f6' stroke-width='3'/><circle cx='32' cy='15' r='6' fill='%23ff6a2b'/></svg>">
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -20,6 +21,7 @@
     <a class="bar__brand" href="#overview" aria-label="ElZer0 home"><span class="logo" aria-hidden="true"><i></i></span>ElZer0</a>
     <nav class="bar__nav" aria-label="Primary">
       <a href="#overview">Overview</a>
+      <a href="#loop">The loop</a>
       <a href="#architecture">Architecture</a>
       <a href="#benchmarks">Benchmarks</a>
       <a href="#commands">Commands</a>
@@ -37,6 +39,7 @@
         <summary aria-label="Open the section menu"><span></span><span></span></summary>
         <nav class="menu__list" aria-label="Sections">
           <a href="#overview">Overview</a>
+          <a href="#loop">The loop</a>
           <a href="#architecture">Architecture</a>
           <a href="#benchmarks">Benchmarks</a>
           <a href="#commands">Commands</a>
@@ -66,36 +69,29 @@
   <main id="main">
     <!-- ============================================================== hero -->
     <section class="hero" id="overview">
-      <div class="hero__grid" aria-hidden="true"></div>
+      <div class="hero__stage" id="heroStage">
+        <canvas class="hero__gl" id="loopGL" aria-hidden="true"></canvas>
+        <div class="hero__labels" id="loopLabels" aria-hidden="true"></div>
+        <svg class="hero__fallback" viewBox="0 0 400 400" aria-hidden="true">
+          <ellipse cx="200" cy="200" rx="170" ry="70" fill="none" stroke="currentColor" stroke-opacity="0.5"/>
+          <circle class="hero__fallback-dot" r="6" cx="200" cy="130"/>
+        </svg>
+      </div>
+      <p class="boot mono" id="boot" aria-hidden="true"></p>
       <div class="hero__inner">
         <div class="hero__copy">
           <p class="eyebrow mono">JAVA 21 / IN-MEMORY DATA STORE / REDIS-COMPATIBLE</p>
           <h1 class="hero__title" aria-label="Memory is fast. ElZer0 makes it useful."><span class="hero__line" data-resp-decode>Memory is fast.</span> <span class="hero__line hero__line--dim" data-resp-decode>ElZer0 makes it useful.</span></h1>
-          <p class="hero__lede">A Redis-compatible in-memory data store built from scratch in Java. Explore the internals of high-performance networking, data structures and persistence: <code>redis-cli</code>, <code>redis-benchmark</code> and Jedis connect to it unmodified.</p>
+          <p class="hero__lede">A Redis-compatible in-memory data store built from scratch in Java. One thread runs an event loop that serves every client in turn; <code>redis-cli</code>, <code>redis-benchmark</code> and Jedis connect to it unmodified.</p>
           <div class="hero__ctas">
-            <a class="btn btn--ink" href="#get-started">Get started</a>
+            <a class="btn btn--ink" href="#loop">Ride the loop ↓</a>
             <a class="btn" href="https://github.com/ManishAdithya/ElZer0">View on GitHub ↗</a>
           </div>
-          <ul class="hero__tags mono" aria-label="Technical specifications">
-            <li>Java 21</li><li>Non-blocking I/O</li><li>RESP2 protocol</li><li>0 runtime dependencies</li>
+          <ul class="hero__legend mono" aria-label="How to read the animation">
+            <li><i class="dot dot--req"></i>request</li>
+            <li><i class="dot dot--rep"></i>reply</li>
+            <li><i class="dot dot--thr"></i>the one command thread</li>
           </ul>
-        </div>
-
-        <div class="hterm" id="hterm">
-          <div class="hterm__bar">
-            <span class="hterm__status mono"><i class="pulse"></i>BROWSER SIMULATION</span>
-            <span class="hterm__title mono">redis-cli -p 6379</span>
-            <span class="hterm__actions">
-              <button type="button" class="icon-btn mono" id="htermCopy" aria-label="Copy the terminal transcript">copy</button>
-              <button type="button" class="icon-btn mono" id="htermReset" aria-label="Reset the simulated database and the terminal">reset</button>
-            </span>
-          </div>
-          <ol class="hterm__out mono" id="htermOut" role="log" aria-live="polite" aria-label="Terminal output"></ol>
-          <form class="hterm__in mono" id="htermForm" autocomplete="off">
-            <label for="htermInput" class="hterm__prompt">127.0.0.1:6379&gt;</label>
-            <input id="htermInput" spellcheck="false" autocapitalize="off" aria-label="Type a Redis command">
-          </form>
-          <p class="hterm__foot mono">A JavaScript port of ElZer0's command layer, running in your browser. Not connected to a server.</p>
         </div>
       </div>
 
@@ -106,6 +102,136 @@
         <div class="spec__cell"><dt>Command threads</dt><dd><span data-count="1">0</span><small>event loop</small></dd></div>
       </dl>
       <div class="ticker mono" aria-hidden="true"><span id="ticker"></span></div>
+    </section>
+
+    <!-- ============================================================== the journey -->
+    <section class="journey" id="loop" aria-labelledby="journeyTitle">
+      <div class="journey__pin">
+        <header class="journey__hud">
+          <p class="eyebrow mono" id="journeyTitle">ONE TRIP ROUND THE LOOP · SET user:7 ada</p>
+          <ol class="journey__steps mono" id="jSteps">
+            <li>select()</li><li>read</li><li>parse</li><li>execute</li><li>aof</li><li>write</li><li>you</li>
+          </ol>
+          <div class="journey__bar" aria-hidden="true"><i id="jBar"></i></div>
+        </header>
+
+        <div class="journey__track" id="jTrack">
+          <article class="slide" data-i="0">
+            <div class="slide__copy">
+              <p class="slide__n mono">01 · select()</p>
+              <h2 class="slide__title">The selector wakes&nbsp;up.</h2>
+              <p>One thread sleeps in <code>Selector.select()</code> until the kernel reports a socket with bytes waiting. There is no thread per client: every connection, up to <code>maxclients 10000</code>, shares this one loop.</p>
+              <p class="slide__src mono">server/RedisServer.java · <span>selector.select(this::handleKey, timeout)</span></p>
+            </div>
+            <div class="spec-box">
+              <ul class="sockets mono">
+                <li><span>client 1</span><span>waiting</span></li>
+                <li><span>client 2</span><span>waiting</span></li>
+                <li class="is-ready"><span>client 3</span><span>readable</span></li>
+                <li><span>client 4</span><span>waiting</span></li>
+                <li><span>client 5</span><span>waiting</span></li>
+              </ul>
+            </div>
+          </article>
+
+          <article class="slide" data-i="1">
+            <div class="slide__copy">
+              <p class="slide__n mono">02 · read</p>
+              <h2 class="slide__title">Bytes land in a&nbsp;buffer.</h2>
+              <p><code>channel.read()</code> copies whatever arrived into the client's query buffer. A command can arrive in pieces, so nothing is parsed yet: the bytes simply wait.</p>
+              <p class="slide__src mono">server/RedisServer.java · <span>c.channel.read(c.in.nioWritable())</span></p>
+            </div>
+            <div class="spec-box">
+              <div class="bytes mono" id="jBytes" aria-label="The RESP bytes of SET user:7 ada"></div>
+              <p class="spec-box__cap mono" id="jBytesCap"></p>
+            </div>
+          </article>
+
+          <article class="slide" data-i="2">
+            <div class="slide__copy">
+              <p class="slide__n mono">03 · parse</p>
+              <h2 class="slide__title">Bytes become a&nbsp;command.</h2>
+              <p><code>RespParser</code> turns the frame into <code>byte[][]</code> arguments. If the frame is incomplete it stops and waits for the next read; nothing is copied into strings.</p>
+              <p class="slide__src mono">protocol/RespParser.java · <span>parseCommand(ByteBuf buf)</span></p>
+            </div>
+            <div class="spec-box">
+              <div class="argv mono">
+                <span class="argv__i">args[0]</span><span class="argv__v">"SET"</span>
+                <span class="argv__i">args[1]</span><span class="argv__v">"user:7"</span>
+                <span class="argv__i">args[2]</span><span class="argv__v">"ada"</span>
+              </div>
+            </div>
+          </article>
+
+          <article class="slide" data-i="3">
+            <div class="slide__copy">
+              <p class="slide__n mono">04 · execute</p>
+              <h2 class="slide__title">One lookup, one&nbsp;write.</h2>
+              <p><code>CommandDispatcher</code> finds <code>SET</code> in the registry, checks its arity and runs it against the <code>Database</code>: a <code>HashMap</code> from byte-string keys to values.</p>
+              <p class="slide__src mono">server/CommandDispatcher.java · <span>registry.lookup(args[0])</span></p>
+            </div>
+            <div class="spec-box">
+              <p class="lookup mono"><span>registry.lookup("SET")</span><b>→ StringCommands</b></p>
+              <div class="buckets mono" aria-label="Hash table buckets">
+                <i></i><i class="is-full"></i><i></i><i></i><i class="is-full"></i><i></i><i class="is-new"><em>user:7 → "ada"</em></i><i></i>
+                <i></i><i class="is-full"></i><i></i><i></i><i></i><i class="is-full"></i><i></i><i></i>
+              </div>
+            </div>
+          </article>
+
+          <article class="slide" data-i="4">
+            <div class="slide__copy">
+              <p class="slide__n mono">05 · aof flush</p>
+              <h2 class="slide__title">Written down before it's&nbsp;answered.</h2>
+              <p>With <code>appendonly yes</code> the command is appended to the AOF, and <code>beforeSleep()</code> flushes it before any reply leaves. A client never sees <code>+OK</code> for a write that only lived in memory. The AOF is off by default.</p>
+              <p class="slide__src mono">server/RedisServer.java · <span>beforeSleep() → aof.flush()</span></p>
+            </div>
+            <div class="spec-box">
+              <div class="tape mono">
+                <span>*2 $6 SELECT $1 0</span><span>*3 $3 SET $4 page $1 1</span><span class="is-new">*3 $3 SET $6 user:7 $3 ada</span>
+              </div>
+              <p class="spec-box__cap mono">appendfsync <b>always</b> · <b>everysec</b> · <b>no</b></p>
+            </div>
+          </article>
+
+          <article class="slide" data-i="5">
+            <div class="slide__copy">
+              <p class="slide__n mono">06 · write</p>
+              <h2 class="slide__title"><code class="big">+OK</code> goes&nbsp;home.</h2>
+              <p>The reply waits in the client's output buffer and <code>writeToClient</code> sends it at the end of the iteration. A client that stops reading gets backpressure, then a hard output-buffer limit, instead of unbounded memory.</p>
+              <p class="slide__src mono">server/RedisServer.java · <span>writeToClient(Client c)</span></p>
+            </div>
+            <div class="spec-box">
+              <div class="reply mono"><span class="reply__pkt">+OK\r\n</span><span class="reply__dst">client 3</span></div>
+              <p class="spec-box__cap mono">then back to <b>select()</b>: the next trip begins</p>
+            </div>
+          </article>
+
+          <article class="slide slide--you" data-i="6">
+            <div class="slide__copy">
+              <p class="slide__n mono">07 · your turn</p>
+              <h2 class="slide__title">Now send your&nbsp;own.</h2>
+              <p>This terminal runs a JavaScript port of ElZer0's command layer in your browser, with the same replies and errors. Try <code>HSET</code>, <code>EXPIRE</code> or <code>MULTI</code>.</p>
+            </div>
+            <div class="hterm" id="hterm">
+              <div class="hterm__bar">
+                <span class="hterm__status mono"><i class="pulse"></i>BROWSER SIMULATION</span>
+                <span class="hterm__title mono">redis-cli -p 6379</span>
+                <span class="hterm__actions">
+                  <button type="button" class="icon-btn mono" id="htermCopy" aria-label="Copy the terminal transcript">copy</button>
+                  <button type="button" class="icon-btn mono" id="htermReset" aria-label="Reset the simulated database and the terminal">reset</button>
+                </span>
+              </div>
+              <ol class="hterm__out mono" id="htermOut" role="log" aria-live="polite" aria-label="Terminal output"></ol>
+              <form class="hterm__in mono" id="htermForm" autocomplete="off">
+                <label for="htermInput" class="hterm__prompt">127.0.0.1:6379&gt;</label>
+                <input id="htermInput" spellcheck="false" autocapitalize="off" aria-label="Type a Redis command">
+              </form>
+              <p class="hterm__foot mono">A JavaScript port of ElZer0's command layer, running in your browser. Not connected to a server.</p>
+            </div>
+          </article>
+        </div>
+      </div>
     </section>
 
     <!-- ============================================================== spec strip -->
@@ -574,5 +700,6 @@
   </footer>
 
   <script type="module" src="js/main.js"></script>
+  <script type="module" src="js/motion.js"></script>
 </body>
 </html>

@@ -949,7 +949,7 @@ class StepParser {
     const dpr = devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = '#0d0d0d'; ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#0a0c11'; ctx.fillRect(0, 0, w, h);
     const cw = w / COLS, ch = h / ROWS, g = Math.max(1.5, cw * 0.08);
     for (let i = 0; i < N; i++) {
       const x = (i % COLS) * cw, y = ((i / COLS) | 0) * ch, iw = cw - 2 * g, ih = ch - 2 * g;
@@ -966,17 +966,17 @@ class StepParser {
         ctx.fillRect(x + g, y + g + ih * (1 - f), iw, ih * f);
       }
       const sa = now - sampledAt[i];
-      if (sa < 260) { ctx.strokeStyle = `rgba(198,255,0,${1 - sa / 260})`; ctx.lineWidth = 2; ctx.strokeRect(x + 1, y + 1, cw - 2, ch - 2); }
+      if (sa < 260) { ctx.strokeStyle = `rgba(255,106,43,${1 - sa / 260})`; ctx.lineWidth = 2; ctx.strokeRect(x + 1, y + 1, cw - 2, ch - 2); }
       const da = now - diedAt[i];
       if (da < 500) {
         const p = da / 500, grow = p * cw * 0.9, lazy = lazyAt[i] === diedAt[i];
-        ctx.strokeStyle = lazy ? `rgba(245,245,245,${1 - p})` : `rgba(198,255,0,${1 - p})`;
+        ctx.strokeStyle = lazy ? `rgba(245,245,245,${1 - p})` : `rgba(255,106,43,${1 - p})`;
         ctx.lineWidth = 2;
         ctx.strokeRect(x + g - grow / 2, y + g - grow / 2, iw + grow, ih + grow);
       }
     }
     if (hover >= 0) {
-      ctx.strokeStyle = '#c6ff00'; ctx.lineWidth = 2;
+      ctx.strokeStyle = '#ff6a2b'; ctx.lineWidth = 2;
       ctx.strokeRect((hover % COLS) * cw + 1, ((hover / COLS) | 0) * ch + 1, cw - 2, ch - 2);
     }
   };
