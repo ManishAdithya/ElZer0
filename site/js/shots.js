@@ -37,7 +37,17 @@ export const SHOTS = {
   lab: S({ cam: [0, 10.5, 0.01], tilt: -1.5707, scale: 1.05, dim: 0.5, spawn: 60 }),
 };
 
-// What each chapter is about, for the title cards and the timecode.
+// Every shot keeps the ring the same size on screen: only the angle, tilt and spin change
+// from chapter to chapter. The camera's distance is set from the shot's scale so that
+// scale / distance is the same as in the opening shot.
+const SIZE = 0.84 / 10.5;
+for (const shot of Object.values(SHOTS)) {
+  const d = shot.cam.map((c, i) => c - shot.look[i]);
+  const len = Math.hypot(...d) || 1, want = shot.scale / SIZE;
+  shot.cam = d.map((c, i) => shot.look[i] + (c / len) * want);
+}
+
+// What each chapter is about, for the chapter cards and the timecode.
 export const CHAPTERS = {
   overview: 'cold open', loop: 'one trip', features: 'the keyspace', console: 'read', stream: 'parse',
   expiry: 'cron · expiry', blocking: 'execute · blocked', aof: 'aof flush', architecture: 'the whole loop',

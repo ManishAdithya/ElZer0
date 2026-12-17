@@ -99,21 +99,6 @@ ready.then(() => {
   });
 
   const hud = $('#hud');
-  // a full-screen title between the letterbox bars at every cut
-  const card = document.createElement('div');
-  card.className = 'titlecard';
-  card.setAttribute('aria-hidden', 'true');
-  document.body.appendChild(card);
-  let cardTimer = 0;
-  const titleCard = (i, id) => {
-    const st = SHOTS[id].focus;
-    card.innerHTML = `<span class="mono">CH ${String(i + 1).padStart(2, '0')}${st >= 0 ? ` · stage ${st + 1}/${STAGES.length}` : ''}</span><b>${CHAPTERS[id]}</b>`;
-    card.classList.remove('show');
-    void card.offsetWidth;
-    card.classList.add('show');
-    clearTimeout(cardTimer);
-    cardTimer = setTimeout(() => card.classList.remove('show'), 1200);
-  };
   window.__repaintHud = () => paint();
   let current = '';
   const tc = () => {
@@ -139,7 +124,6 @@ ready.then(() => {
       const first = !current;
       current = id;
       if (!first && !reduced) {
-        titleCard(ids.indexOf(id), id);
         sound.cut();
         root.classList.add('is-cut');
         clearTimeout(cutTimer);
@@ -276,26 +260,72 @@ if (fine && !reduced) {
 // 3D loop, waits on the ring until the thread serves it, and the reply comes back to the
 // point you clicked as +PONG.
 if (fine && !reduced) {
+  // The cursor is a terminal caret: a solid block that inverts what is under it and blinks
+  // when you rest, with the command you would send riding beside it. Over anything you can
+  // act on, the caret becomes four corner brackets that snap round that element.
   root.classList.add('has-cur');
-  const dot = document.createElement('div'), ring = document.createElement('div');
-  dot.className = 'cur'; ring.className = 'cur-ring';
-  dot.setAttribute('aria-hidden', 'true'); ring.setAttribute('aria-hidden', 'true');
-  document.body.append(dot, ring);
-  let x = innerWidth / 2, yy = innerHeight / 2, rx = x, ry = yy;
+  const caret = document.createElement('div'), label = document.createElement('div'), frame = document.createElement('div');
+  caret.className = 'caret';
+  label.className = 'caret-cmd mono';
+  frame.className = 'caret-frame';
+  frame.innerHTML = '<i></i><i></i><i></i><i></i>';
+  [caret, label, frame].forEach((el) => el.setAttribute('aria-hidden', 'true'));
+  document.body.append(frame, caret, label);
+
+  const HOT = 'a, button, summary, [role="button"], [role="tab"], label, .slide, .archmap__node, .chip, .seg, .lab-index a';
+  // what you would send: links GET their path, buttons EXEC their label, the rest PINGs
+  const command = (el) => {
+    if (!el) return 'PING';
+    if (el.matches('a')) {
+      const href = el.getAttribute('href') || '';
+      if (/^https?:/.test(href)) return 'GET ' + new URL(href).hostname.replace('www.', '');
+      if (href.startsWith('#')) return 'GET ' + href;
+      return 'GET /' + href.replace(/^\.?\/?/, '').replace('.html', '').replace('index', '') || 'GET /';
+    }
+    if (el.matches('.slide')) return 'READ slide';
+    if (el.matches('.archmap__node')) return 'INSPECT';
+    const t = (el.getAttribute('aria-label') || el.textContent || '').trim().split(/\s+/).slice(0, 2).join(' ').toLowerCase();
+    return 'EXEC ' + (t.length > 18 ? t.slice(0, 18) + '…' : t || 'button');
+  };
+
+  let x = innerWidth / 2, y = innerHeight / 2, lx = x, ly = y, hot = null, still = 0, lastMove = performance.now();
+  const fr = { x: x - 14, y: y - 14, w: 28, h: 28 }; // the frame eases towards its target
   addEventListener('pointermove', (e) => {
-    x = e.clientX; yy = e.clientY;
-    const hot = e.target.closest?.('a, button, summary, [role="button"], input, label, .slide, .archmap__node');
-    ring.classList.toggle('is-hot', !!hot);
+    x = e.clientX; y = e.clientY; lastMove = performance.now();
+    const h = e.target.closest?.(HOT) || null;
+    const overText = !!e.target.closest?.('input, textarea, select, [contenteditable]');
+    root.classList.toggle('cur-text', overText);
+    if (h !== hot) {
+      hot = h;
+      label.textContent = command(h);
+      root.classList.toggle('cur-hot', !!h);
+    }
   }, { passive: true });
-  document.addEventListener('pointerleave', () => { dot.style.opacity = ring.style.opacity = '0'; });
-  document.addEventListener('pointerenter', () => { dot.style.opacity = ring.style.opacity = ''; });
-  const follow = () => {
-    rx += (x - rx) * 0.18; ry += (yy - ry) * 0.18;
-    dot.style.transform = `translate(${x}px, ${yy}px)`;
-    ring.style.transform = `translate(${rx.toFixed(1)}px, ${ry.toFixed(1)}px)`;
+  label.textContent = 'PING';
+  document.addEventListener('pointerleave', () => root.classList.add('cur-out'));
+  document.addEventListener('pointerenter', () => root.classList.remove('cur-out'));
+
+  const follow = (now) => {
+    lx += (x - lx) * 0.2; ly += (y - ly) * 0.2;
+    caret.style.transform = `translate(${x}px, ${y}px)`;
+    label.style.transform = `translate(${lx.toFixed(1)}px, ${ly.toFixed(1)}px)`;
+    // frame target: the hovered element's box, or a small square round the caret
+    let t;
+    if (hot && hot.isConnected) {
+      const r = hot.getBoundingClientRect();
+      t = { x: r.left - 6, y: r.top - 6, w: r.width + 12, h: r.height + 12 };
+    } else t = { x: x - 14, y: y - 14, w: 28, h: 28 };
+    const k = hot ? 0.24 : 0.3;
+    fr.x += (t.x - fr.x) * k; fr.y += (t.y - fr.y) * k; fr.w += (t.w - fr.w) * k; fr.h += (t.h - fr.h) * k;
+    frame.style.transform = `translate(${fr.x.toFixed(1)}px, ${fr.y.toFixed(1)}px)`;
+    frame.style.width = fr.w.toFixed(1) + 'px';
+    frame.style.height = fr.h.toFixed(1) + 'px';
+    root.classList.toggle('cur-still', now - lastMove > 700);
     requestAnimationFrame(follow);
   };
   requestAnimationFrame(follow);
+  addEventListener('pointerdown', () => { root.classList.add('cur-down'); });
+  addEventListener('pointerup', () => { root.classList.remove('cur-down'); });
 
   const pop = (cx, cy, text, cls) => {
     const el = document.createElement('div');
@@ -311,8 +341,6 @@ if (fine && !reduced) {
     const cx = e.clientX, cy = e.clientY;
     pop(cx, cy, 'PING', 'pop--req');
     sound.ping();
-    ring.classList.add('is-fire');
-    setTimeout(() => ring.classList.remove('is-fire'), 300);
     const reply = () => { served++; sound.pong(); pop(cx, cy, '+PONG', 'pop--rep'); window.__repaintHud?.(); };
     if (!(worldApi && worldApi.fire(cx, cy, reply))) setTimeout(reply, 700);
   });

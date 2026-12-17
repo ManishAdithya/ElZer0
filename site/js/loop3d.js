@@ -202,11 +202,9 @@ export function startWorld({ canvas, host, labels, reduced, journey }) {
   const frame = (now) => {
     const dt = Math.min(64, now - last); last = now;
     const shot = currentShot();
-    // scroll speed is load: the thread spins up, the lens widens, the picture splits
+    // scroll speed is load: the thread spins up and the picture splits (the framing never changes)
     speed += (Math.min(1, Math.abs(journey.v || 0) / 4000) - speed) * 0.12;
     journey.speed = speed;
-    camera.fov = 38 + speed * 16;
-    camera.updateProjectionMatrix();
     rgb.uniforms.amount.value = speed * 0.0045;
     bloom.strength = 0.75 + speed * 0.7;
     if (shot.id !== shotId) { shotId = shot.id; host.dispatchEvent(new CustomEvent('shot', { detail: shot.id })); }

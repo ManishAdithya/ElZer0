@@ -180,13 +180,22 @@ if (document.querySelector('#ticker')) {
    ===================================================================== */
 {
   const btn = $('#xray');
-  const SEL = '.hero__title, .sec__title, .run__title, .sec__kicker, .hero__lede, .eyebrow, .part h3, .part > p:not(.part__pkg):not(.part__file), .trade h3, .feat h3, .note';
+  // every piece of prose on the film, the Lab and their chapters (not inputs, code or simulations)
+  const SEL = ['.hero__title', '.sec__title', '.run__title', '.sec__kicker', '.hero__lede', '.eyebrow', '.part h3',
+    '.part > p:not(.part__pkg):not(.part__file)', '.trade h3', '.trade > p:not(.part__pkg)', '.feat h3', '.feat > p', '.note', '.sec__no', '.chap',
+    '.mega', '.chapter__k', '.chapter__lede', '.chapter__facts li', '.slide__n', '.slide__title',
+    '.slide__copy > p:not(.slide__src)', '.lab-index a', '.spec dt', '.strip__row dt', '.strip__row dd', '.hero__legend li',
+    '.foot__brand p'].join(', ');
   const setXray = (on) => {
     [...decoders.values()].forEach((d) => d.finish());
     $$(SEL).forEach((el) => {
       if (on) {
         el.dataset.xrHtml = el.innerHTML;
-        const t = el.textContent.trim().replace(/\s+/g, ' ');
+        // line breaks and separate labels read as spaces, as they look on screen
+        const c = el.cloneNode(true);
+        c.querySelectorAll('br').forEach((br) => br.replaceWith(' '));
+        if (el.matches('.lab-index a, .chap, .chapter__facts li')) c.querySelectorAll(':scope > *').forEach((k) => k.after(' '));
+        const t = c.textContent.trim().replace(/\s+/g, ' ');
         el.innerHTML = `<span class="xr-len">$${byteLen(t)}</span><span class="xr-ctl">\\r\\n</span>${esc(t)}<span class="xr-ctl">\\r\\n</span>`;
         el.classList.add('xr');
       } else if (el.dataset.xrHtml !== undefined) {
