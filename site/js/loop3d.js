@@ -238,7 +238,7 @@ export function startWorld({ canvas, host, labels, reduced, journey, introFrom =
   const start = performance.now();
   let introStart = start, revealed = false;
   let last = start, lastSpawn = 0, phase = 0, raf = 0, shotId = '', lastCa = Math.PI / 2, speed = 0;
-  let power = 1, powerTarget = 1, memGlow = 0, lastPeriod = 4200, prevCa = Math.PI / 2;
+  let power = 1, powerTarget = 1, memGlow = 0, lastPeriod = 4200, prevCa = Math.PI / 2, comet = Math.PI / 2;
 
   const screenToWorld = (x, y, depth = 4) => {
     const ndc = new THREE.Vector3((x / W) * 2 - 1, -(y / H) * 2 + 1, 0.5).unproject(camera);
@@ -355,13 +355,24 @@ export function startWorld({ canvas, host, labels, reduced, journey, introFrom =
 
     // the thread: one quick lap in the opening, then free-running, except in the journey
     // where it rides to the slide's stage
+    //
+    // The comet is a real object with a speed limit: each frame it glides towards where it
+    // should be by at most MAX_STEP radians, so it never teleports, whether a frame is slow,
+    // the page is scrolled fast, or it is handed between going round freely and riding to a
+    // slide's stage (where the shortest way round can flip sides).
+    const scrollBoost = 1 + speed * 2;
     if (T < 1.35) phase = easeInOut(lap);
-    // the thread keeps real-time speed even when frames are slow (the sweep test above means it
-    // can never jump over a request)
-    else phase += (Math.min(250, rawDt) / shot.period) * (1 + speed * 5);
-    lastPeriod = shot.period / (1 + speed * 5);
+    else phase += (dt / shot.period) * scrollBoost;
+    lastPeriod = shot.period / scrollBoost;
     const free = Math.PI / 2 - phase * TAU;
-    const ca = free + angDiff(free, stageAngle(journey.f)) * shot.jw;
+    const target = shot.jw > 0.5 ? stageAngle(journey.f) : free;
+    if (T < 1.35) comet = free;
+    else {
+      const MAX_STEP = (dt / 1000) * 7;            // about one lap a second at most
+      const d = angDiff(comet, target);
+      comet += Math.max(-MAX_STEP, Math.min(MAX_STEP, d));
+    }
+    const ca = comet;
     lastCa = ca;
     // a request is served when the thread sweeps past it. Testing the whole arc it covered
     // since the last frame (not a small window around where it is now) means a slow frame or
