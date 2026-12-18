@@ -5,6 +5,7 @@
 import { CHAPTERS, SHOTS, STAGES } from './shots.js';
 import { sound } from './sound.js';
 import { startCursor } from './cursor.js';
+import './explain.js'; // applies Simple or Engineer text before headlines are split
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -314,6 +315,12 @@ if (fine && !reduced) {
   };
   const els = $$('[data-split]');
   els.forEach(split);
+  // switching Simple / Engineer rewrites headlines: split them again and let them rise in
+  addEventListener('elzer0:mode', () => els.forEach((el) => {
+    el.classList.toggle('in', false);
+    split(el);
+    requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('in')));
+  }));
   if (reduced) els.forEach((el) => el.classList.add('in'));
   else {
     const io = new IntersectionObserver((entries) => entries.forEach((e) => e.target.classList.toggle('in', e.isIntersecting)),

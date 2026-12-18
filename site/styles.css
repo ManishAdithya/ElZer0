@@ -1403,3 +1403,43 @@ html.has-cur.cur-text, html.has-cur.cur-text * { cursor: text !important; }
   70% { opacity: 1; }
   to { opacity: 0; transform: translateY(-30px); }
 }
+
+/* ------------------------------------------------------------ Simple / Engineer, and definitions */
+.mode { display: inline-flex; padding: 3px; border: 1px solid var(--border-2); border-radius: 999px; background: rgba(6, 7, 10, 0.6); }
+.mode button {
+  height: 24px; padding: 0 11px; border: 0; border-radius: 999px; background: transparent; cursor: pointer;
+  font: 500 10.5px/1 var(--f-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted);
+  transition: color 0.2s, background 0.2s;
+}
+.mode button:hover { color: var(--text); }
+.mode button[aria-pressed="true"] { background: var(--text); color: var(--bg); }
+.def { border-bottom: 1px dotted var(--accent-2); cursor: help; }
+code.def { border-bottom: 1px dotted var(--accent-2); }
+.def:hover, .def:focus-visible { color: var(--text); border-bottom-style: solid; outline: none; }
+.gloss {
+  position: fixed; z-index: 95; pointer-events: none; padding: 12px 14px; border-radius: 12px;
+  background: #11141b; border: 1px solid var(--border-2); color: var(--text-2);
+  font: 400 13px/1.55 var(--f-sans); opacity: 0; translate: 0 4px; transition: opacity 0.15s, translate 0.15s;
+}
+.gloss b { display: block; margin-bottom: 4px; font: 500 11px/1.2 var(--f-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent-2); }
+.gloss.show { opacity: 1; translate: 0 0; }
+
+/* the waiter: what each part of the picture means */
+.analogy { margin: 40px 0 0; display: grid; gap: 8px; max-width: 760px; }
+.analogy__row {
+  display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 18px; align-items: baseline;
+  padding: 14px 18px; border: 1px solid var(--border-2); border-radius: 14px; background: rgba(6, 7, 10, 0.6);
+}
+.analogy dt { display: flex; align-items: center; gap: 10px; font: 500 13px/1.3 var(--f-mono); color: var(--text); }
+.analogy dd { margin: 0; color: var(--text-2); font-size: 15px; line-height: 1.55; }
+@media (max-width: 760px) {
+  .analogy__row { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .mode button { padding: 0 8px; }
+}
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) {
+    .analogy__row { animation: lift-in linear both; animation-timeline: view(); animation-range: entry 0% entry 80%; }
+  }
+}
+/* phones: the explanation switch matters more than X-RAY, which is a keyboard toy */
+@media (max-width: 760px) { .bar__end .xray-toggle { display: none; } .mode button { height: 22px; font-size: 10px; } }

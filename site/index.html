@@ -92,21 +92,35 @@
       <p class="boot mono" id="boot" aria-hidden="true"></p>
       <div class="hero__inner">
         <div class="hero__copy">
-          <p class="eyebrow mono">JAVA 21 / IN-MEMORY DATA STORE / REDIS-COMPATIBLE</p>
+          <p class="eyebrow mono" data-simple="A DATABASE THAT LIVES IN MEMORY / BUILT FROM SCRATCH IN JAVA">JAVA 21 / IN-MEMORY DATA STORE / REDIS-COMPATIBLE</p>
           <h1 class="hero__title" aria-label="Memory is fast. ElZer0 makes it useful."><span class="hero__line" data-resp-decode>Memory is fast.</span> <span class="hero__line hero__line--dim" data-resp-decode>ElZer0 makes it useful.</span></h1>
-          <p class="hero__lede">A Redis-compatible in-memory data store built from scratch in Java. One thread runs an event loop that serves every client in turn; <code>redis-cli</code>, <code>redis-benchmark</code> and Jedis connect to it unmodified.</p>
+          <p class="hero__lede" data-simple="ElZer0 is a tiny, very fast database that keeps everything in memory. Apps use databases like this to remember things instantly: who is logged in, what is in a shopping cart, the top scores in a game. It speaks the same language as Redis, the well-known one, so the same tools work with it.">A Redis-compatible in-memory data store built from scratch in Java. One thread runs an event loop that serves every client in turn; <code>redis-cli</code>, <code>redis-benchmark</code> and Jedis connect to it unmodified.</p>
           <div class="hero__ctas">
             <a class="btn btn--ink" href="#loop">Ride the loop ↓</a>
             <a class="btn" href="https://github.com/ManishAdithya/ElZer0">View on GitHub ↗</a>
           </div>
           <ul class="hero__legend mono" aria-label="How to read the animation">
-            <li><i class="dot dot--req"></i>request</li>
-            <li><i class="dot dot--rep"></i>reply</li>
-            <li><i class="dot dot--thr"></i>the one command thread</li>
+            <li data-simple="&lt;i class=&quot;dot dot--req&quot;&gt;&lt;/i&gt;an app asks for something"><i class="dot dot--req"></i>request</li>
+            <li data-simple="&lt;i class=&quot;dot dot--rep&quot;&gt;&lt;/i&gt;the answer goes back"><i class="dot dot--rep"></i>reply</li>
+            <li data-simple="&lt;i class=&quot;dot dot--thr&quot;&gt;&lt;/i&gt;the one worker serving everyone"><i class="dot dot--thr"></i>the one command thread</li>
           </ul>
         </div>
       </div>
 
+    </section>
+
+    <!-- ============================================================== what is this? -->
+    <section class="chapter chapter--what" id="what" aria-labelledby="t-what">
+      <p class="chapter__k mono" data-simple="what is this?">the idea</p>
+      <h2 class="mega" id="t-what" data-split data-simple="One waiter.&lt;br&gt;&lt;em&gt;Every table.&lt;/em&gt;">A loop, a map<br><em>and a log.</em></h2>
+      <p class="chapter__lede" data-simple="Picture a restaurant with one incredibly fast waiter. Customers call out their orders and the waiter takes them one at a time, so quickly that nobody is kept waiting. That is ElZer0: apps are the customers, and a single worker serves all of them, in turn. The ring behind this text is that waiter going round the room.">ElZer0 is three ideas: an event loop on a single thread serves every client in turn, a hash table holds all the data in memory, and an optional append-only file lets it survive a crash.</p>
+      <dl class="analogy">
+        <div class="analogy__row"><dt data-simple="&lt;i class=&quot;dot dot--req&quot;&gt;&lt;/i&gt;The customers"><i class="dot dot--req"></i>Clients</dt><dd data-simple="Apps sending requests: the orange dots flying in.">TCP connections speaking RESP2 (the orange dots).</dd></div>
+        <div class="analogy__row"><dt data-simple="&lt;i class=&quot;dot dot--thr&quot;&gt;&lt;/i&gt;The waiter"><i class="dot dot--thr"></i>The event loop</dt><dd data-simple="One worker that serves every request in turn: the white comet going round.">One thread over a java.nio Selector (the white comet).</dd></div>
+        <div class="analogy__row"><dt data-simple="&lt;i class=&quot;dot dot--rep&quot;&gt;&lt;/i&gt;The answers"><i class="dot dot--rep"></i>Replies</dt><dd data-simple="Each request gets its answer back: the blue dots flying home.">RESP replies written back to each socket (the blue dots).</dd></div>
+        <div class="analogy__row"><dt data-simple="The order pad">The store</dt><dd data-simple="Memory, where every value is kept, so reading it back is instant.">A HashMap from byte-string keys to strings, lists, hashes and sets.</dd></div>
+        <div class="analogy__row"><dt data-simple="The kitchen notebook">The AOF</dt><dd data-simple="An optional log of every change on disk, so nothing is lost if the power goes.">An append-only file, flushed before replies and replayed on start.</dd></div>
+      </dl>
     </section>
 
     <!-- ============================================================== the journey -->
@@ -125,8 +139,8 @@
           <article class="slide" data-i="0">
             <div class="slide__copy">
               <p class="slide__n mono">01 · select()</p>
-              <h2 class="slide__title">The selector wakes&nbsp;up.</h2>
-              <p>One thread sleeps in <code>Selector.select()</code> until the kernel reports a socket with bytes waiting. There is no thread per client: every connection, up to <code>maxclients 10000</code>, shares this one loop.</p>
+              <h2 class="slide__title" data-simple="Someone sends a&amp;nbsp;message.">The selector wakes&nbsp;up.</h2>
+              <p data-simple="The server waits quietly until one of the connected apps sends something. It does not need a separate worker for each app: one worker keeps an eye on all of them.">One thread sleeps in <code>Selector.select()</code> until the kernel reports a socket with bytes waiting. There is no thread per client: every connection, up to <code>maxclients 10000</code>, shares this one loop.</p>
               <p class="slide__src mono">server/RedisServer.java · <span>selector.select(this::handleKey, timeout)</span></p>
             </div>
             <div class="spec-box">
@@ -143,8 +157,8 @@
           <article class="slide" data-i="1">
             <div class="slide__copy">
               <p class="slide__n mono">02 · read</p>
-              <h2 class="slide__title">Bytes land in a&nbsp;buffer.</h2>
-              <p><code>channel.read()</code> copies whatever arrived into the client's query buffer. A command can arrive in pieces, so nothing is parsed yet: the bytes simply wait.</p>
+              <h2 class="slide__title" data-simple="The message&amp;nbsp;arrives.">Bytes land in a&nbsp;buffer.</h2>
+              <p data-simple="The raw message is copied into a waiting area. It can arrive in pieces, so nothing is read until all of it is there."><code>channel.read()</code> copies whatever arrived into the client's query buffer. A command can arrive in pieces, so nothing is parsed yet: the bytes simply wait.</p>
               <p class="slide__src mono">server/RedisServer.java · <span>c.channel.read(c.in.nioWritable())</span></p>
             </div>
             <div class="spec-box">
@@ -156,8 +170,8 @@
           <article class="slide" data-i="2">
             <div class="slide__copy">
               <p class="slide__n mono">03 · parse</p>
-              <h2 class="slide__title">Bytes become a&nbsp;command.</h2>
-              <p><code>RespParser</code> turns the frame into <code>byte[][]</code> arguments. If the frame is incomplete it stops and waits for the next read; nothing is copied into strings.</p>
+              <h2 class="slide__title" data-simple="The message is&amp;nbsp;understood.">Bytes become a&nbsp;command.</h2>
+              <p data-simple="The message is split into its parts: the command SET, the name user:7, and the value ada."><code>RespParser</code> turns the frame into <code>byte[][]</code> arguments. If the frame is incomplete it stops and waits for the next read; nothing is copied into strings.</p>
               <p class="slide__src mono">protocol/RespParser.java · <span>parseCommand(ByteBuf buf)</span></p>
             </div>
             <div class="spec-box">
@@ -172,8 +186,8 @@
           <article class="slide" data-i="3">
             <div class="slide__copy">
               <p class="slide__n mono">04 · execute</p>
-              <h2 class="slide__title">One lookup, one&nbsp;write.</h2>
-              <p><code>CommandDispatcher</code> finds <code>SET</code> in the registry, checks its arity and runs it against the <code>Database</code>: a <code>HashMap</code> from byte-string keys to values.</p>
+              <h2 class="slide__title" data-simple="The value is&amp;nbsp;saved.">One lookup, one&nbsp;write.</h2>
+              <p data-simple="The server looks up what SET means and stores ada under the name user:7, in memory, instantly."><code>CommandDispatcher</code> finds <code>SET</code> in the registry, checks its arity and runs it against the <code>Database</code>: a <code>HashMap</code> from byte-string keys to values.</p>
               <p class="slide__src mono">server/CommandDispatcher.java · <span>registry.lookup(args[0])</span></p>
             </div>
             <div class="spec-box">
@@ -188,8 +202,8 @@
           <article class="slide" data-i="4">
             <div class="slide__copy">
               <p class="slide__n mono">05 · aof flush</p>
-              <h2 class="slide__title">Written down before it's&nbsp;answered.</h2>
-              <p>With <code>appendonly yes</code> the command is appended to the AOF, and <code>beforeSleep()</code> flushes it before any reply leaves. A client never sees <code>+OK</code> for a write that only lived in memory. The AOF is off by default.</p>
+              <h2 class="slide__title" data-simple="It is written&amp;nbsp;down.">Written down before it's&nbsp;answered.</h2>
+              <p data-simple="If saving to disk is switched on, the change is written to a log before anyone is told it worked, so a crash cannot lose it.">With <code>appendonly yes</code> the command is appended to the AOF, and <code>beforeSleep()</code> flushes it before any reply leaves. A client never sees <code>+OK</code> for a write that only lived in memory. The AOF is off by default.</p>
               <p class="slide__src mono">server/RedisServer.java · <span>beforeSleep() → aof.flush()</span></p>
             </div>
             <div class="spec-box">
@@ -203,8 +217,8 @@
           <article class="slide" data-i="5">
             <div class="slide__copy">
               <p class="slide__n mono">06 · write</p>
-              <h2 class="slide__title"><code class="big">+OK</code> goes&nbsp;home.</h2>
-              <p>The reply waits in the client's output buffer and <code>writeToClient</code> sends it at the end of the iteration. A client that stops reading gets backpressure, then a hard output-buffer limit, instead of unbounded memory.</p>
+              <h2 class="slide__title" data-simple="The answer goes&amp;nbsp;back."><code class="big">+OK</code> goes&nbsp;home.</h2>
+              <p data-simple="The server replies OK to the app. Then it goes back to waiting, ready for the next message.">The reply waits in the client's output buffer and <code>writeToClient</code> sends it at the end of the iteration. A client that stops reading gets backpressure, then a hard output-buffer limit, instead of unbounded memory.</p>
               <p class="slide__src mono">server/RedisServer.java · <span>writeToClient(Client c)</span></p>
             </div>
             <div class="spec-box">
@@ -216,8 +230,8 @@
           <article class="slide slide--you" data-i="6">
             <div class="slide__copy">
               <p class="slide__n mono">07 · your turn</p>
-              <h2 class="slide__title">Now send your&nbsp;own.</h2>
-              <p>This terminal runs a JavaScript port of ElZer0's command layer in your browser, with the same replies and errors. Try <code>HSET</code>, <code>EXPIRE</code> or <code>MULTI</code>.</p>
+              <h2 class="slide__title" data-simple="Your&amp;nbsp;turn.">Now send your&nbsp;own.</h2>
+              <p data-simple="This is a practice version of ElZer0 that runs in your browser. Type SET name Ada, press Enter, then GET name.">This terminal runs a JavaScript port of ElZer0's command layer in your browser, with the same replies and errors. Try <code>HSET</code>, <code>EXPIRE</code> or <code>MULTI</code>.</p>
             </div>
             <div class="hterm" id="hterm">
               <div class="hterm__bar">
@@ -244,28 +258,28 @@
     <!-- ============================================================== the film's chapters -->
     <section class="chapter" id="thread" aria-labelledby="t-thread">
       <p class="chapter__k mono">one thread</p>
-      <h2 class="mega" id="t-thread" data-split>One thread.<br><em>Every client.</em></h2>
-      <p class="chapter__lede">There is no thread per connection. One loop over a <code>java.nio</code> <code>Selector</code> serves every socket in turn, up to <code>maxclients 10000</code>. A client that stops reading its replies gets backpressure, then a hard output-buffer limit, never unbounded memory.</p>
+      <h2 class="mega" id="t-thread" data-split data-simple="One worker.&lt;br&gt;&lt;em&gt;Every app.&lt;/em&gt;">One thread.<br><em>Every client.</em></h2>
+      <p class="chapter__lede" data-simple="Most servers hire a new worker for every visitor. ElZer0 has exactly one, and it is quick enough to look after up to 10,000 connected apps, taking each request in turn. An app that stops listening is slowed down, so it cannot fill up the memory.">There is no thread per connection. One loop over a <code>java.nio</code> <code>Selector</code> serves every socket in turn, up to <code>maxclients 10000</code>. A client that stops reading its replies gets backpressure, then a hard output-buffer limit, never unbounded memory.</p>
       <ul class="chapter__facts mono">
-        <li><b>1</b> command thread</li><li><b>10,000</b> max clients</li><li><b>1 MB</b> backpressure</li>
+        <li data-simple="&lt;b&gt;1&lt;/b&gt; worker"><b>1</b> command thread</li><li data-simple="&lt;b&gt;10,000&lt;/b&gt; apps at once"><b>10,000</b> max clients</li><li data-simple="&lt;b&gt;1 MB&lt;/b&gt; limit for a slow app"><b>1 MB</b> backpressure</li>
       </ul>
     </section>
 
     <section class="chapter" id="memory" aria-labelledby="t-memory">
       <p class="chapter__k mono">memory</p>
-      <h2 class="mega" id="t-memory" data-split>Keys live in memory.<br><em>And die on time.</em></h2>
-      <p class="chapter__lede">Every key sits in a <code>HashMap</code> of byte-string keys. A key with a TTL is checked whenever it is read, and ten times a second an active cycle samples 20 keys that have one, deleting the expired and sampling again while more than a quarter were dead.</p>
+      <h2 class="mega" id="t-memory" data-split data-simple="Kept in memory.&lt;br&gt;&lt;em&gt;Forgotten on time.&lt;/em&gt;">Keys live in memory.<br><em>And die on time.</em></h2>
+      <p class="chapter__lede" data-simple="Everything is kept in memory, which is far faster than a disk. You can also tell a value to expire, say in 10 seconds, and ElZer0 deletes it on time: it checks values whenever they are read, and spot-checks a few of them ten times a second.">Every key sits in a <code>HashMap</code> of byte-string keys. A key with a TTL is checked whenever it is read, and ten times a second an active cycle samples 20 keys that have one, deleting the expired and sampling again while more than a quarter were dead.</p>
       <ul class="chapter__facts mono">
-        <li><b>20</b> keys per sample</li><li><b>10</b> cycles a second</li><li><b>25%</b> repeat threshold</li>
+        <li data-simple="&lt;b&gt;20&lt;/b&gt; values per spot-check"><b>20</b> keys per sample</li><li data-simple="&lt;b&gt;10&lt;/b&gt; spot-checks a second"><b>10</b> cycles a second</li><li data-simple="&lt;b&gt;25%&lt;/b&gt; expired? check again"><b>25%</b> repeat threshold</li>
       </ul>
     </section>
 
     <section class="chapter" id="persist" aria-labelledby="t-persist">
       <p class="chapter__k mono">aof</p>
       <h2 class="mega" id="t-persist" data-split>Pull the plug.<br><em>It comes back.</em></h2>
-      <p class="chapter__lede">With <code>appendonly yes</code> every write is appended to a log and flushed before its reply is sent. On restart the log is replayed: a torn last command is truncated, corruption in the middle refuses to start. <code>BGREWRITEAOF</code> compacts it on a background thread.</p>
+      <p class="chapter__lede" data-simple="Memory is wiped when the power goes. So, if you switch it on, ElZer0 writes every change to a log file on disk before it says OK. On restart it replays the log and everything is back. You choose how often it forces the log onto the disk:">With <code>appendonly yes</code> every write is appended to a log and flushed before its reply is sent. On restart the log is replayed: a torn last command is truncated, corruption in the middle refuses to start. <code>BGREWRITEAOF</code> compacts it on a background thread.</p>
       <ul class="chapter__facts mono">
-        <li><b>always</b> fsync every loop</li><li><b>everysec</b> background fsync</li><li><b>no</b> the OS decides</li>
+        <li data-simple="&lt;b&gt;always&lt;/b&gt; safest"><b>always</b> fsync every loop</li><li data-simple="&lt;b&gt;everysec&lt;/b&gt; may lose up to a second"><b>everysec</b> background fsync</li><li data-simple="&lt;b&gt;no&lt;/b&gt; leave it to the computer"><b>no</b> the OS decides</li>
       </ul>
     </section>
 
@@ -278,13 +292,13 @@
         <div class="spec__cell"><dt>Commands</dt><dd><span data-count="58">0</span><small>RESP2</small></dd></div>
         <div class="spec__cell"><dt>Runtime dependencies</dt><dd><span data-count="0">0</span><small>java.nio only</small></dd></div>
       </dl>
-      <p class="chapter__lede">Measured with <code>redis-benchmark</code>, 50 clients, against Redis 7.4 on the same machine and the same Docker network. The method, every number and the raw CSV are in the Lab.</p>
+      <p class="chapter__lede" data-simple="We timed it with the official Redis speed-testing tool, against real Redis on the same computer. In that test ElZer0 kept pace with Redis: about 1.67 million reads a second when apps send their commands in batches of 16. Every number and how it was measured is in the Lab.">Measured with <code>redis-benchmark</code>, 50 clients, against Redis 7.4 on the same machine and the same Docker network. The method, every number and the raw CSV are in the Lab.</p>
     </section>
 
     <section class="chapter chapter--enter" id="enter" aria-labelledby="t-enter">
       <p class="chapter__k mono">select() · you</p>
       <h2 class="mega" id="t-enter" data-split>Now take it<br><em>apart.</em></h2>
-      <p class="chapter__lede">The Lab has the live console, the byte stream, expiry, blocking pops and the AOF as simulations, the architecture map, every benchmark and all 58 commands.</p>
+      <p class="chapter__lede" data-simple="The Lab lets you play with every part: type commands, watch a message travel byte by byte, see values expire and survive a crash. Nothing to install: it all runs in your browser.">The Lab has the live console, the byte stream, expiry, blocking pops and the AOF as simulations, the architecture map, every benchmark and all 58 commands.</p>
       <div class="chapter__ctas">
         <a class="btn btn--ink btn--xl" href="lab.html">Enter the Lab →</a>
         <a class="btn btn--xl" href="docs.html">Read the docs</a>
