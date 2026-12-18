@@ -123,18 +123,22 @@
       </dl>
       <div class="diner" id="diner">
         <p class="diner__head mono"><span class="diner__live" aria-hidden="true"></span><span data-simple="Try it: you run the restaurant">Try it: send commands to the loop</span><span class="diner__stats" id="dinerStats">0 waiting · 0 served</span></p>
+        <p class="diner__how" data-simple="Press a button and follow your order: it flies to the ring, waits its turn, gets done by the waiter, and the answer comes back to the button.">Each button sends a real command into the loop: it is queued on the ring, executed when the thread reaches it, and its reply returns to the button.</p>
         <div class="diner__orders" role="group" aria-label="Orders">
-          <button type="button" class="diner__btn mono" data-cmd="SET name Ada"><i aria-hidden="true">→</i>SET name Ada</button>
-          <button type="button" class="diner__btn mono" data-cmd="GET name"><i aria-hidden="true">→</i>GET name</button>
-          <button type="button" class="diner__btn mono" data-cmd="INCR visits"><i aria-hidden="true">→</i>INCR visits</button>
-          <button type="button" class="diner__btn mono" data-cmd="DEL name"><i aria-hidden="true">→</i>DEL name</button>
+          <button type="button" class="diner__btn" data-cmd="SET name Ada"><b>Save a name</b><code>SET name Ada</code></button>
+          <button type="button" class="diner__btn" data-cmd="GET name"><b>Read it back</b><code>GET name</code></button>
+          <button type="button" class="diner__btn" data-cmd="INCR visits"><b>Count a visit</b><code>INCR visits</code></button>
+          <button type="button" class="diner__btn" data-cmd="DEL name"><b>Forget the name</b><code>DEL name</code></button>
         </div>
         <div class="diner__row">
           <button type="button" class="diner__act mono" id="dinerRush">Rush hour ×30</button>
           <button type="button" class="diner__act diner__act--plug mono" id="dinerPlug">Pull the plug</button>
-          <label class="diner__switch mono"><input type="checkbox" id="dinerAof" checked><span aria-hidden="true"></span><b data-simple="Kitchen notebook">AOF</b></label>
+          <label class="diner__switch mono"><input type="checkbox" id="dinerAof" checked><span aria-hidden="true"></span><b data-simple="Kitchen notebook (keeps a copy on disk)">AOF (append-only file)</b></label>
         </div>
-        <p class="diner__say" id="dinerSay" aria-live="polite">Pick an order above. It flies to the ring, waits for the waiter, and comes back with an answer.</p>
+        <ol class="diner__steps mono" id="dinerSteps" aria-label="Where your order is">
+          <li data-simple="Sent">Sent</li><li data-simple="Waiting in line">Queued</li><li data-simple="Being served">Executed</li><li data-simple="Answer on its way">Reply sent</li><li data-simple="Done">Done</li>
+        </ol>
+        <p class="diner__say" id="dinerSay" aria-live="polite">Pick a button above to send your first order.</p>
         <div class="diner__cols">
           <div><p class="diner__k mono" data-simple="Order pad · memory">Memory · HashMap</p><ul class="diner__pad mono" id="dinerPad"></ul></div>
           <div><p class="diner__k mono" data-simple="Kitchen notebook · disk">AOF · append-only file</p><ol class="diner__log mono" id="dinerLog"></ol></div>

@@ -50,8 +50,17 @@ export function startWorld({ canvas, host, labels, reduced, journey, introFrom =
   const BLUE = new THREE.Color('#5aa2ff');
   const WHITE = new THREE.Color('#eef1f6');
 
+  // The ring: a thin tube for the glow, plus a line along it. A tube this thin can become
+  // narrower than a pixel when the resolution steps down, and then parts of it vanish; a
+  // line is always drawn at least one pixel wide, so the ring never breaks up.
   const ringMat = new THREE.MeshBasicMaterial({ color: 0xc9d1e0, transparent: true, opacity: 0.85 });
-  loop.add(new THREE.Mesh(new THREE.TorusGeometry(R, 0.01, 8, 256), ringMat));
+  loop.add(new THREE.Mesh(new THREE.TorusGeometry(R, 0.016, 8, 512), ringMat));
+  const ringLineMat = new THREE.LineBasicMaterial({ color: 0xdfe5ef, transparent: true, opacity: 0.9 });
+  {
+    const pts = [];
+    for (let i = 0; i < 720; i++) { const a = (i / 720) * TAU; pts.push(new THREE.Vector3(Math.cos(a) * R, Math.sin(a) * R, 0)); }
+    loop.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), ringLineMat));
+  }
   const bandMat = new THREE.MeshBasicMaterial({ color: 0x1b2130, transparent: true, opacity: 0.35, side: THREE.DoubleSide });
   loop.add(new THREE.Mesh(new THREE.RingGeometry(R - 0.22, R + 0.22, 256), bandMat));
   const tickMat = new THREE.LineBasicMaterial({ color: 0x3a4357, transparent: true, opacity: 0.9 });
@@ -229,7 +238,7 @@ export function startWorld({ canvas, host, labels, reduced, journey, introFrom =
   const start = performance.now();
   let introStart = start, revealed = false;
   let last = start, lastSpawn = 0, phase = 0, raf = 0, shotId = '', lastCa = Math.PI / 2, speed = 0;
-  let power = 1, powerTarget = 1, memGlow = 0, lastPeriod = 4200;
+  let power = 1, powerTarget = 1, memGlow = 0, lastPeriod = 4200, prevCa = Math.PI / 2;
 
   const screenToWorld = (x, y, depth = 4) => {
     const ndc = new THREE.Vector3((x / W) * 2 - 1, -(y / H) * 2 + 1, 0.5).unproject(camera);
@@ -299,7 +308,7 @@ export function startWorld({ canvas, host, labels, reduced, journey, introFrom =
   };
 
   const frame = (now) => {
-    const dt = Math.min(64, now - last); adapt(now - last); last = now;
+    const rawDt = now - last; const dt = Math.min(64, rawDt); adapt(rawDt); last = now;
     const shot = currentShot();
     speed += (Math.min(1, Math.abs(journey.v || 0) / 4000) - speed) * 0.12;
     journey.speed = speed;
@@ -342,15 +351,25 @@ export function startWorld({ canvas, host, labels, reduced, journey, introFrom =
     dustMat.opacity = (0.7 + 0.25 * Math.sin(now / 900) + memGlow * 0.6) * light * power;
     dustMat.color.setRGB(0.27 + memGlow * 0.5, 0.31 + memGlow * 0.3, 0.42 + memGlow * 0.1);
     ringMat.opacity = 0.85 * (0.35 + 0.65 * power);
+    ringLineMat.opacity = 0.9 * (0.35 + 0.65 * power);
 
     // the thread: one quick lap in the opening, then free-running, except in the journey
     // where it rides to the slide's stage
     if (T < 1.35) phase = easeInOut(lap);
-    else phase += (dt / shot.period) * (1 + speed * 5);
+    // the thread keeps real-time speed even when frames are slow (the sweep test above means it
+    // can never jump over a request)
+    else phase += (Math.min(250, rawDt) / shot.period) * (1 + speed * 5);
     lastPeriod = shot.period / (1 + speed * 5);
     const free = Math.PI / 2 - phase * TAU;
     const ca = free + angDiff(free, stageAngle(journey.f)) * shot.jw;
     lastCa = ca;
+    // a request is served when the thread sweeps past it. Testing the whole arc it covered
+    // since the last frame (not a small window around where it is now) means a slow frame or
+    // a burst of speed can never make it jump over a request and leave it waiting forever.
+    let swept = norm(prevCa - ca);
+    if (swept > Math.PI) swept = 0;       // it moved backwards (the journey rewinding): nothing swept
+    const passed = (a) => norm(prevCa - a) <= swept + 0.02 || norm(a - ca) < 0.03;
+    prevCa = ca;
     cursor.position.set(Math.cos(ca) * R, Math.sin(ca) * R, 0);
     cursor.scale.setScalar(1 + memGlow * 0.8);
     const trailLen = T < 1.35 ? Math.min(1.25, phase * TAU) : 1.25;
@@ -404,7 +423,7 @@ export function startWorld({ canvas, host, labels, reduced, journey, introFrom =
       } else if (q.s === 2) {
         q.p.copy(loop.localToWorld(ring));
         alpha = 1;
-        if (norm(q.a - ca) < 0.09 || now - q.t > 9000) {
+        if (passed(q.a) || now - q.t > 9000) {
           if (q.cb) { const cb = q.cb; q.cb = null; q.s = 0; cb(); } // the visitor's PING: answered here
           else { q.s = 3; q.t = now; q.from.copy(q.p); }
         }
@@ -434,7 +453,7 @@ export function startWorld({ canvas, host, labels, reduced, journey, introFrom =
       } else if (q.s === 2) {
         q.p.copy(loop.localToWorld(ring));
         alpha = 0.75 + 0.25 * Math.sin(now / 160 + i);
-        if (power > 0.6 && norm(q.a - ca) < 0.09) {
+        if (power > 0.6 && passed(q.a)) {
           flashAt(q.a, now);
           memGlow = 1;
           const reply = q.order.onServe?.() ?? '+OK';

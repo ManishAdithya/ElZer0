@@ -1538,3 +1538,28 @@ html.is-intro .hero__copy > *, html.is-intro .bar, html.is-loading .bar { transi
   .hero__copy > *, .bar, .boot { transition: none; }
   .diner__live { animation: none; }
 }
+
+/* the restaurant, in plain words: buttons that say what they do, and where your order is */
+.diner__how { margin: 0 0 14px; font-size: 14px; line-height: 1.55; color: var(--text-2); }
+.diner__btn { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 4px; height: 62px; font-family: var(--f-sans); }
+.diner__btn b { font-weight: 500; font-size: 14px; color: var(--text); }
+.diner__btn code { padding: 0; border: 0; background: none; font-size: 11px; color: var(--muted); }
+.diner__btn:hover code { color: var(--accent); }
+.diner__steps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; list-style: none; margin: 16px 0 0; padding: 0; counter-reset: st; }
+.diner__steps li {
+  counter-increment: st; position: relative; padding: 9px 8px 9px 30px; border-radius: 10px; font-size: 11px; line-height: 1.25; color: var(--muted);
+  border: 1px solid var(--border); background: rgba(255, 255, 255, 0.02); transition: color 0.3s, border-color 0.3s, background 0.3s;
+}
+.diner__steps li::before {
+  content: counter(st); position: absolute; left: 9px; top: 50%; translate: 0 -50%; width: 16px; height: 16px; border-radius: 50%;
+  display: grid; place-items: center; font-size: 10px; border: 1px solid currentColor;
+}
+.diner__steps li.is-now { color: var(--bg); background: var(--accent); border-color: var(--accent); }
+.diner__steps li.is-now::before { border-color: var(--bg); }
+.diner__steps li.is-done { color: var(--accent-2); border-color: rgba(90, 162, 255, 0.4); }
+.diner__steps li.is-done::before { content: "\2713"; }
+@media (max-width: 760px) {
+  .diner__steps { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+  .diner__steps li { padding: 30px 4px 8px; text-align: center; font-size: 10px; }
+  .diner__steps li::before { left: 50%; top: 8px; translate: -50% 0; }
+}
