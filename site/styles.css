@@ -1569,3 +1569,21 @@ html.is-intro .hero__copy > *, html.is-intro .bar, html.is-loading .bar { transi
 /* loader: ring, then the count, then the caption, each on its own line */
 .preload__n { position: static; translate: none; top: auto; bottom: auto; left: auto; margin: 26px 0 0; font-size: 13px; letter-spacing: 0.2em; color: var(--text-2); text-align: center; }
 .preload__k { margin: 8px 0 0; text-align: center; }
+
+/* Smaller screens: no room beside the panel, so the panel opens a window onto the 3D ring
+   between its buttons and its answers, and the ring follows that window (loop3d.js). */
+.diner__view { display: none; }
+@media (max-width: 1099px) {
+  .diner { padding: 0; background: none; border: 0; }
+  .diner.is-dark .diner__part { background: rgba(0, 0, 0, 0.95); border-color: rgba(255, 84, 112, 0.5); }
+  .diner__part { padding: 16px; border-radius: 18px; border: 1px solid var(--border-2); background: rgba(8, 10, 14, 0.9); transition: background 0.4s, border-color 0.4s; }
+  .diner__view {
+    display: block; position: relative; height: min(48vh, 360px); margin: 10px 0;
+    border-radius: 18px; border: 1px dashed var(--border-2);
+  }
+  .diner__view span { position: absolute; left: 14px; top: 12px; font-size: 10.5px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
+  .diner__part .diner__steps { margin-top: 0; }
+}
+/* while the ring is in the window, lift the darkening that small screens put over the world */
+@media (max-width: 900px) { html.ring-window .world__shade { background: rgba(6, 7, 10, 0.2); } }
+.gl-tag.is-left { margin-left: -12px; translate: -100% 0; }

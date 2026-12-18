@@ -170,6 +170,8 @@ export function startWorld({ canvas, host, labels, reduced, journey, introFrom =
   // these layers are never culled.
   const traffic = new THREE.Points(pGeo, new THREE.PointsMaterial({ size: 0.11, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
   traffic.frustumCulled = false;
+  traffic.material.depthTest = false; // same reason as the orders: never sliced by the ring's band
+  traffic.renderOrder = 9;
   scene.add(traffic);
   // the visitor's orders are drawn bigger, on their own layer
   const OMAX = 48;
@@ -181,6 +183,11 @@ export function startWorld({ canvas, host, labels, reduced, journey, introFrom =
   const orderGlow = new THREE.Points(oGeo, new THREE.PointsMaterial({ size: 1.25, vertexColors: true, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, map: dotTexture() }));
   const orderCore = new THREE.Points(oGeo, new THREE.PointsMaterial({ size: 0.38, color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, map: dotTexture() }));
   orderGlow.frustumCulled = false; orderCore.frustumCulled = false;
+  // a point sprite is a flat square facing the viewer, while the ring lies on a tilted plane:
+  // depth-tested, the ring's band slices off whichever half lies 'behind' it. Orders are drawn
+  // over everything, whole.
+  for (const o of [orderGlow, orderCore]) { o.material.depthTest = false; o.renderOrder = 10; }
+  orderCore.renderOrder = 11;
   scene.add(orderGlow, orderCore);
   const blank = () => ({ s: 0, t: 0, a: 0, c: 0, from: new THREE.Vector3(), p: new THREE.Vector3(), home: null, cb: null, tag: null, order: null });
   const P = Array.from({ length: MAX }, blank);
@@ -247,11 +254,32 @@ export function startWorld({ canvas, host, labels, reduced, journey, introFrom =
     const fit = (0.42 * free * half) / (R * (H / 2)); // the ring's radius on screen: 42% of the free width
     return { x, scale: Math.min(shot.scale, fit) };
   };
+  // no room beside the content: put the ring inside the window the panel opens for it, and
+  // keep it there as the page scrolls (the window's position is read every frame)
+  const viewEl = document.getElementById('dinerView');
+  let inWindow = false;
+  const windowFit = (shot) => {
+    if (!viewEl || !viewEl.offsetParent) return null;
+    const r = viewEl.getBoundingClientRect();
+    const dist = Math.hypot(shot.cam[0] - shot.look[0], shot.cam[1] - shot.look[1], shot.cam[2] - shot.look[2]);
+    const half = dist * Math.tan((camera.fov * Math.PI) / 360);
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    // the tilted ring is about 0.65 as tall as it is wide
+    const radiusPx = Math.min(0.4 * r.width, (0.36 * r.height) / 0.65);
+    return {
+      x: ((cx / W) * 2 - 1) * half * (W / H),
+      lift: -((cy / H) * 2 - 1) * half,
+      scale: (radiusPx * half) / (R * (H / 2)),
+    };
+  };
   const resolve = (shot) => {
     const b = shot.x === 'beside' ? besideFit(shot) : null;
+    const v = shot.x === 'beside' && !b ? windowFit(shot) : null;
     return { ...shot,
-      x: shot.x === 'hero' ? (wide ? Math.min(3.3, (W / H) * 1.6) : 0) : shot.x === 'beside' ? (b ? b.x : 0) : shot.x,
-      scale: shot.x === 'hero' && !wide ? 0.8 : b ? b.scale : shot.x === 'beside' ? 0.8 : shot.scale,
+      x: shot.x === 'hero' ? (wide ? Math.min(3.3, (W / H) * 1.6) : 0) : shot.x === 'beside' ? (b ? b.x : v ? v.x : 0) : shot.x,
+      lift: v ? v.lift : shot.lift,
+      scale: shot.x === 'hero' && !wide ? 0.8 : b ? b.scale : v ? v.scale : shot.x === 'beside' ? 0.8 : shot.scale,
+      windowed: !!v,
       spin: shot.journey ? spinFor(journey.f) : shot.spin ?? 0 };
   };
   // the blended shot for the current scroll position
@@ -276,6 +304,7 @@ export function startWorld({ canvas, host, labels, reduced, journey, introFrom =
       cam: v3('cam'), look: v3('look'), tilt: mix('tilt'), x: mix('x'), scale: mix('scale'), lift: mix('lift'),
       period: mix('period'), spawn: mix('spawn'), dim: mix('dim'), shadeL: mix('shadeL'), labels: mix('labels'), spin: mix('spin'),
       focusA: a.focus, focusB: b.focus, k, jw: (a.journey ? 1 - k : 0) + (b.journey ? k : 0),
+      windowed: (a.windowed && k < 0.5) || (b.windowed && k >= 0.5),
     };
   };
 
@@ -367,6 +396,8 @@ export function startWorld({ canvas, host, labels, reduced, journey, introFrom =
     rgb.enabled = speed > 0.02; // the colour split costs a full-screen pass: only while scrolling fast
     bloom.strength = 0.75 + speed * 0.7 + memGlow * 0.5;
     if (shot.id !== shotId) { shotId = shot.id; host.dispatchEvent(new CustomEvent('shot', { detail: shot.id })); }
+    const win = shot.id === 'what' && !!viewEl && !!viewEl.offsetParent && besideRight > 0 && W - besideRight - 24 < 380;
+    if (win !== inWindow) { inWindow = win; root.classList.toggle('ring-window', inWindow); }
     power += (powerTarget - power) * (1 - Math.exp(-dt / 120));
     memGlow *= Math.exp(-dt / 500);
 
@@ -538,6 +569,7 @@ export function startWorld({ canvas, host, labels, reduced, journey, introFrom =
       if (q.tag) {
         const [x, y, vis] = toScreen(q.p);
         q.tag.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+        q.tag.classList.toggle('is-left', x > W - 150); // near the right edge, the label sits on the orb's left
         q.tag.style.opacity = vis ? '1' : '0';
       }
     }
