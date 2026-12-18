@@ -31,7 +31,11 @@ const easeOutBack = (t) => { const c = 1.7; return 1 + (c + 1) * Math.pow(t - 1,
 export function startWorld({ canvas, host, labels, reduced, journey, introFrom = null }) {
   const root = document.documentElement;
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.5));
+  // resolution adapts to the machine: start at up to 1.5x and step down if frames run long
+  const RATIOS = [1.5, 1.25, 1, 0.8, 0.65];
+  let ratioIdx = RATIOS.findIndex((r) => r <= Math.min(devicePixelRatio || 1, 1.5));
+  if (ratioIdx < 0) ratioIdx = RATIOS.length - 1;
+  renderer.setPixelRatio(RATIOS[ratioIdx]);
   renderer.setClearColor(0x000000, 0);
 
   const scene = new THREE.Scene();
@@ -160,19 +164,31 @@ export function startWorld({ canvas, host, labels, reduced, journey, introFrom =
   // ---------------------------------------------------------------- shots along the page
   let W = 1, H = 1, wide = true, anchors = [];
   const sections = Object.keys(SHOTS).map((id) => document.getElementById(id)).filter(Boolean);
-  const measure = () => {
+  const resize = () => {
     W = innerWidth; H = innerHeight; wide = W > 900;
+    const pr = renderer.getPixelRatio();
     renderer.setSize(W, H, false);
+    composer.setPixelRatio(pr);
     composer.setSize(W, H);
-    bloom.setSize(W, H);
+    // the glow is soft anyway: render it at half resolution, a quarter of the work
+    bloom.setSize(Math.round((W * pr) / 2), Math.round((H * pr) / 2));
     camera.aspect = W / H;
     camera.updateProjectionMatrix();
-    anchors = sections.map((s) => ({ id: s.id, top: s.getBoundingClientRect().top + scrollY - H * 0.5 })).sort((x, y) => x.top - y.top);
+  };
+  const measureAnchors = () => {
+    anchors = sections.map((s) => ({ id: s.id, top: s.getBoundingClientRect().top + scrollY - innerHeight * 0.5 })).sort((x, y) => x.top - y.top);
     anchors[0].top = -Infinity;
   };
+  const measure = () => { resize(); measureAnchors(); };
   measure();
-  addEventListener('resize', measure);
-  new ResizeObserver(measure).observe(document.body);
+  let sizeKey = W + 'x' + H;
+  addEventListener('resize', () => {
+    const k = innerWidth + 'x' + innerHeight;
+    if (k !== sizeKey) { sizeKey = k; resize(); }
+    measureAnchors();
+  });
+  let anchorTimer = 0;
+  new ResizeObserver(() => { clearTimeout(anchorTimer); anchorTimer = setTimeout(measureAnchors, 120); }).observe(document.body);
 
   const lerp = (a, b, t) => a + (b - a) * t;
   const smooth = (t) => t * t * (3 - 2 * t);
@@ -265,12 +281,30 @@ export function startWorld({ canvas, host, labels, reduced, journey, introFrom =
   const waitingOrders = () => O.filter((o) => o.s === 1 || o.s === 2).length;
 
   // ---------------------------------------------------------------- one frame
+  const vars = {};
+  const setVar = (k, v) => { if (vars[k] !== v) { vars[k] = v; host.style.setProperty(k, v); } };
+  const setStyle = (el, k, v) => { if (el['_' + k] !== v) { el['_' + k] = v; el.style[k] = v; } };
+  // adaptive quality: if frames keep running long, step the resolution down (never back up
+  // in the same visit, so it does not oscillate)
+  let slow = 0, sampled = 0;
+  const adapt = (dt) => {
+    if (document.hidden || dt > 250) return;        // a background tab or a hitch, not a trend
+    sampled++;
+    slow = dt > 24 ? slow + 1 : Math.max(0, slow - 1);
+    if (slow > 40 && ratioIdx < RATIOS.length - 1 && sampled > 90) {
+      ratioIdx++; slow = 0;
+      renderer.setPixelRatio(RATIOS[ratioIdx]);
+      resize();
+    }
+  };
+
   const frame = (now) => {
-    const dt = Math.min(64, now - last); last = now;
+    const dt = Math.min(64, now - last); adapt(now - last); last = now;
     const shot = currentShot();
     speed += (Math.min(1, Math.abs(journey.v || 0) / 4000) - speed) * 0.12;
     journey.speed = speed;
     rgb.uniforms.amount.value = speed * 0.0045;
+    rgb.enabled = speed > 0.02; // the colour split costs a full-screen pass: only while scrolling fast
     bloom.strength = 0.75 + speed * 0.7 + memGlow * 0.5;
     if (shot.id !== shotId) { shotId = shot.id; host.dispatchEvent(new CustomEvent('shot', { detail: shot.id })); }
     power += (powerTarget - power) * (1 - Math.exp(-dt / 120));
@@ -299,9 +333,9 @@ export function startWorld({ canvas, host, labels, reduced, journey, introFrom =
     camera.position.set(shot.cam[0], shot.cam[1], shot.cam[2]);
     camera.lookAt(look.set(shot.look[0], shot.look[1], shot.look[2]));
     world.updateMatrixWorld(true);
-    host.style.setProperty('--dim', (shot.dim * grow).toFixed(3));
-    host.style.setProperty('--shade-l', (shot.shadeL * grow).toFixed(3));
-    host.style.setProperty('--intro', T > 0 ? '1' : '0');
+    setVar('--dim', (shot.dim * grow).toFixed(2));
+    setVar('--shade-l', (shot.shadeL * grow).toFixed(2));
+    setVar('--intro', T > 0 ? '1' : '0');
     bandMat.opacity = 0.35 * light;
     tickMat.opacity = 0.9 * light;
     clientMat.opacity = 0.85 * light * power;
@@ -344,10 +378,10 @@ export function startWorld({ canvas, host, labels, reduced, journey, introFrom =
       s.halo.material.opacity = focusW * (0.6 + 0.4 * pulse);
       s.halo.scale.setScalar(1 + focusW * 0.6 + 0.15 * pulse);
       const [x, y] = toScreen(s.m.getWorldPosition(tmp));
-      s.el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+      setStyle(s.el, 'transform', `translate(${x.toFixed(0)}px, ${y.toFixed(0)}px)`);
       s.el.classList.toggle('on', passing || focusW > 0.5);
       const introLabel = T < 3 ? clamp01(pop) * (1 - clamp01((T - 2.4) / 0.6)) : 0;
-      s.el.style.opacity = String(Math.max(shot.labels * grow, focusW * (1 - shot.jw), introLabel));
+      setStyle(s.el, 'opacity', Math.max(shot.labels * grow, focusW * (1 - shot.jw), introLabel).toFixed(2));
     });
     flashes.forEach((f) => {
       const k = (now - f.t) / 700;
@@ -431,6 +465,10 @@ export function startWorld({ canvas, host, labels, reduced, journey, introFrom =
 
     composer.render();
   };
+
+  // compile every shader now, while the loader is still on screen, so nothing has to compile
+  // mid-scroll the first time an effect appears (that is what caused the first-pass hitches)
+  try { renderer.compile(scene, camera); composer.render(); } catch (e) { /* the frame loop will compile instead */ }
 
   // one frame per animation tick; in reduced motion, redraw only when the page scrolls
   const loopFrame = (now) => { frame(now); if (!document.hidden) raf = requestAnimationFrame(loopFrame); };

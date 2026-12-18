@@ -27,7 +27,7 @@ export function startCursor({ color = '#ff6a2b' } = {}) {
   const HEAD = 7;          // head radius in px
   const pts = Array.from({ length: N }, () => ({ x: 0, y: 0 }));
   let px = 0, py = 0, seen = false, inside = true, hot = false, text = false, down = false;
-  let vis = 0, press = 0, W = 0, H = 0, dpr = 1;
+  let vis = 0, press = 0, W = 0, H = 0, dpr = 1, dirty = null;
 
   const resize = () => {
     dpr = Math.min(devicePixelRatio || 1, 2);
@@ -102,8 +102,13 @@ export function startCursor({ color = '#ff6a2b' } = {}) {
     }
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, W, H);
+    if (dirty) ctx.clearRect(dirty[0], dirty[1], dirty[2], dirty[3]);
+    dirty = null;
     if (vis > 0.01) {
+      let x0 = px, y0 = py, x1 = px, y1 = py;
+      for (const p of pts) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
+      const m = HEAD + 4;
+      dirty = [x0 - m, y0 - m, x1 - x0 + 2 * m, y1 - y0 + 2 * m];
       ctx.globalAlpha = vis;
       ctx.fillStyle = color;
       drawTail();
