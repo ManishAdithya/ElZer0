@@ -276,7 +276,10 @@ export function startWorld({ canvas, host, labels, reduced, journey }) {
       } else if (q.s === 2) {
         q.p.copy(loop.localToWorld(ring));
         alpha = 1;
-        if (norm(q.a - ca) < 0.09 || now - q.t > 9000) { q.s = 3; q.t = now; q.from.copy(q.p); }
+        if (norm(q.a - ca) < 0.09 || now - q.t > 9000) {
+          if (q.cb) { const cb = q.cb; q.cb = null; q.s = 0; cb(); } // the visitor's PING: answered here, no flight back
+          else { q.s = 3; q.t = now; q.from.copy(q.p); }
+        }
       } else if (q.s === 3) {
         const k = Math.min(1, (now - q.t) / 1100);
         q.p.lerpVectors(q.from, q.home || world.localToWorld(tmp.copy(clients[q.c])), k * k);

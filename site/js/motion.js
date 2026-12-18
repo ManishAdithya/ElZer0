@@ -255,6 +255,31 @@ if (fine && !reduced) {
 // A liquid drop with a tapering tail, on one canvas (see cursor.js). Mouse and trackpad only.
 if (fine && !reduced) startCursor();
 
+/* ------------------------------------------------------------ click to PING */
+// A click sends PING: a small label floats up where you clicked, the request flies into the
+// 3D loop and waits on the ring, and when the thread serves it +PONG appears at the same
+// spot. Text only: no rings, and nothing flies back towards the pointer.
+if (fine && !reduced) {
+  const label = (x, y, text, cls) => {
+    const el = document.createElement('span');
+    el.className = `ping-label mono ${cls}`;
+    el.setAttribute('aria-hidden', 'true');
+    el.textContent = text;
+    el.style.left = x + 'px'; el.style.top = y + 'px';
+    document.body.appendChild(el);
+    el.addEventListener('animationend', () => el.remove(), { once: true });
+  };
+  addEventListener('click', (e) => {
+    // clicks that do something else (links, buttons, fields, the simulations) stay plain
+    if (e.target.closest('a, button, summary, input, textarea, select, label, [role="button"], [role="tab"], .hterm, .term, .console, .cref, .stream, .lab, .blpop, .aof, .archmap, .bench')) return;
+    const x = e.clientX, y = e.clientY;
+    label(x, y, 'PING', 'ping-label--req');
+    sound.ping();
+    const reply = () => { sound.pong(); label(x, y, '+PONG', 'ping-label--rep'); };
+    if (!(worldApi && worldApi.fire(x, y, reply))) setTimeout(reply, 600);
+  });
+}
+
 /* ------------------------------------------------------------ choreographed type */
 // Chapter headlines are split into letters that rise into place, staggered, each time the
 // chapter comes into view.
