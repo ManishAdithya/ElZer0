@@ -28,7 +28,7 @@ export const SHOTS = {
   limits: S({ cam: [0, 0, 17], tilt: -0.9, scale: 0.7, dim: 0.66, spawn: 140 }),
   'get-started': focusShot(0, { dim: 0.62 }),
   // the film's own chapters
-  what: S({ cam: [0, 2.2, 10], tilt: -1.2, scale: 0.84, dim: 0.5, labels: 0, spawn: 60 }),
+  what: S({ x: 'hero', lift: 0.2, scale: 0.84, tilt: -0.95, dim: 0.12, shadeL: 0.9, labels: 1, spawn: 650, period: 5200 }),
   thread: S({ cam: [0, 0, 19], tilt: -0.85, scale: 0.62, dim: 0.42, spawn: 30, period: 3000 }),
   memory: S({ cam: [0, 7.6, 2.4], tilt: -1.52, scale: 1.25, dim: 0.5, spawn: 90 }),
   persist: focusShot(4, { cam: [0, 0.4, 5.4], dim: 0.48, period: 6000 }),

@@ -6,6 +6,14 @@
 // page is a camera shot of this one world, framed on the stage that section is about, and
 // scrolling moves the camera from shot to shot. Nothing here is measured data: speeds and
 // traffic are a picture of how the server is built.
+//
+// The opening: the loader's ring hands over to this one at the same size, facing the
+// viewer; the comet runs one lap and the six stages pop into place as it passes; then the
+// ring grows, tilts back and glides into position while memory and clients light up.
+//
+// The restaurant (the "what is this?" chapter) drives this world through order(): a
+// labelled request flies in from a button, waits on the ring, is served when the thread
+// reaches it, and its answer flies back.
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
@@ -16,8 +24,12 @@ import { RGBShiftShader } from 'three/addons/shaders/RGBShiftShader.js';
 import { STAGES, SHOTS, stageAngle, spinFor } from './shots.js';
 
 const TAU = Math.PI * 2;
+const clamp01 = (v) => Math.min(1, Math.max(0, v));
+const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+const easeOutBack = (t) => { const c = 1.7; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
 
-export function startWorld({ canvas, host, labels, reduced, journey }) {
+export function startWorld({ canvas, host, labels, reduced, journey, introFrom = null }) {
+  const root = document.documentElement;
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.5));
   renderer.setClearColor(0x000000, 0);
@@ -34,10 +46,11 @@ export function startWorld({ canvas, host, labels, reduced, journey }) {
   const BLUE = new THREE.Color('#5aa2ff');
   const WHITE = new THREE.Color('#eef1f6');
 
-  loop.add(new THREE.Mesh(new THREE.TorusGeometry(R, 0.01, 8, 256),
-    new THREE.MeshBasicMaterial({ color: 0xc9d1e0, transparent: true, opacity: 0.85 })));
-  loop.add(new THREE.Mesh(new THREE.RingGeometry(R - 0.22, R + 0.22, 256),
-    new THREE.MeshBasicMaterial({ color: 0x1b2130, transparent: true, opacity: 0.35, side: THREE.DoubleSide })));
+  const ringMat = new THREE.MeshBasicMaterial({ color: 0xc9d1e0, transparent: true, opacity: 0.85 });
+  loop.add(new THREE.Mesh(new THREE.TorusGeometry(R, 0.01, 8, 256), ringMat));
+  const bandMat = new THREE.MeshBasicMaterial({ color: 0x1b2130, transparent: true, opacity: 0.35, side: THREE.DoubleSide });
+  loop.add(new THREE.Mesh(new THREE.RingGeometry(R - 0.22, R + 0.22, 256), bandMat));
+  const tickMat = new THREE.LineBasicMaterial({ color: 0x3a4357, transparent: true, opacity: 0.9 });
   {
     const pts = [];
     for (let i = 0; i < 120; i++) {
@@ -45,8 +58,7 @@ export function startWorld({ canvas, host, labels, reduced, journey }) {
       pts.push(new THREE.Vector3(Math.cos(a) * (R + 0.26), Math.sin(a) * (R + 0.26), 0));
       pts.push(new THREE.Vector3(Math.cos(a) * (R + 0.26 + l), Math.sin(a) * (R + 0.26 + l), 0));
     }
-    loop.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts),
-      new THREE.LineBasicMaterial({ color: 0x3a4357, transparent: true, opacity: 0.9 })));
+    loop.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), tickMat));
   }
 
   const wasPassing = STAGES.map(() => false);
@@ -76,7 +88,21 @@ export function startWorld({ canvas, host, labels, reduced, journey }) {
   trailGeo.setAttribute('color', new THREE.BufferAttribute(trailCol, 3));
   loop.add(new THREE.Line(trailGeo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending })));
 
+  // a ring of light that flashes where the thread serves one of the visitor's orders
+  const flashes = Array.from({ length: 8 }, () => {
+    const m = new THREE.Mesh(new THREE.RingGeometry(0.1, 0.14, 40),
+      new THREE.MeshBasicMaterial({ color: WHITE, transparent: true, opacity: 0, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
+    loop.add(m);
+    return { m, t: -1e9 };
+  });
+  const flashAt = (a, now) => {
+    const f = flashes.reduce((o, x) => (x.t < o.t ? x : o));
+    f.t = now;
+    f.m.position.set(Math.cos(a) * R, Math.sin(a) * R, 0.01);
+  };
+
   const CLIENTS = 46, clients = [];
+  const clientMat = new THREE.PointsMaterial({ color: 0x8b95aa, size: 0.07, transparent: true, opacity: 0.85 });
   {
     const pos = new Float32Array(CLIENTS * 3);
     for (let i = 0; i < CLIENTS; i++) {
@@ -87,7 +113,7 @@ export function startWorld({ canvas, host, labels, reduced, journey }) {
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    world.add(new THREE.Points(g, new THREE.PointsMaterial({ color: 0x8b95aa, size: 0.07, transparent: true, opacity: 0.85 })));
+    world.add(new THREE.Points(g, clientMat));
   }
 
   // keys resting in memory, inside the ring
@@ -110,7 +136,16 @@ export function startWorld({ canvas, host, labels, reduced, journey }) {
   pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
   pGeo.setAttribute('color', new THREE.BufferAttribute(pCol, 3));
   scene.add(new THREE.Points(pGeo, new THREE.PointsMaterial({ size: 0.11, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })));
-  const P = Array.from({ length: MAX }, () => ({ s: 0, t: 0, a: 0, c: 0, from: new THREE.Vector3(), p: new THREE.Vector3(), home: null, cb: null }));
+  // the visitor's orders are drawn bigger, on their own layer
+  const OMAX = 48;
+  const oPos = new Float32Array(OMAX * 3), oCol = new Float32Array(OMAX * 3);
+  const oGeo = new THREE.BufferGeometry();
+  oGeo.setAttribute('position', new THREE.BufferAttribute(oPos, 3));
+  oGeo.setAttribute('color', new THREE.BufferAttribute(oCol, 3));
+  scene.add(new THREE.Points(oGeo, new THREE.PointsMaterial({ size: 0.26, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })));
+  const blank = () => ({ s: 0, t: 0, a: 0, c: 0, from: new THREE.Vector3(), p: new THREE.Vector3(), home: null, cb: null, tag: null, order: null });
+  const P = Array.from({ length: MAX }, blank);
+  const O = Array.from({ length: OMAX }, blank);
 
   const composer = new EffectComposer(renderer);
   composer.addPass(new RenderPass(scene, camera));
@@ -176,8 +211,16 @@ export function startWorld({ canvas, host, labels, reduced, journey }) {
   const angDiff = (a, b) => { let d = norm(b - a); if (d > Math.PI) d -= TAU; return d; };
   const tmp = new THREE.Vector3(), v2 = new THREE.Vector3(), ring = new THREE.Vector3(), look = new THREE.Vector3();
   const start = performance.now();
-  let introStart = start;
+  let introStart = start, revealed = false;
   let last = start, lastSpawn = 0, phase = 0, raf = 0, shotId = '', lastCa = Math.PI / 2, speed = 0;
+  let power = 1, powerTarget = 1, memGlow = 0, lastPeriod = 4200;
+
+  const screenToWorld = (x, y, depth = 4) => {
+    const ndc = new THREE.Vector3((x / W) * 2 - 1, -(y / H) * 2 + 1, 0.5).unproject(camera);
+    return camera.position.clone().addScaledVector(ndc.sub(camera.position).normalize(), depth);
+  };
+  const toScreen = (v) => { v2.copy(v).project(camera); return [(v2.x * 0.5 + 0.5) * W, (-v2.y * 0.5 + 0.5) * H, v2.z < 1]; };
+
   const spawn = (now) => {
     const q = P.find((x) => x.s === 0);
     if (!q) return;
@@ -185,85 +228,136 @@ export function startWorld({ canvas, host, labels, reduced, journey }) {
     q.home = null; q.cb = null;
     world.localToWorld(q.from.copy(clients[q.c]));
   };
-  // the visitor as a client: a request from a point on the screen, answered back to it
+  // the visitor as a client: a request from a point on the screen, answered where it is served
   const fire = (clientX, clientY, onReply) => {
     const q = P.find((x) => x.s === 0);
     if (!q) return false;
-    const ndc = new THREE.Vector3((clientX / W) * 2 - 1, -(clientY / H) * 2 + 1, 0.5).unproject(camera);
-    const dir = ndc.sub(camera.position).normalize();
     q.s = 1; q.t = performance.now(); q.c = 0;
     q.a = lastCa - 2.2; // lands ahead of the thread, which serves it moments after it arrives
-    q.from.copy(camera.position).addScaledVector(dir, 4);
+    q.from.copy(screenToWorld(clientX, clientY));
     q.home = q.from.clone();
     q.cb = onReply;
     return true;
   };
 
+  // the restaurant: one labelled order from a point on the screen. Its hooks are called as it
+  // lands on the ring, as the thread serves it (which returns the answer's label), and as the
+  // answer gets back to where it came from.
+  let queued = 0;
+  const order = ({ x, y, label = '', onArrive, onServe, onReply, small = false }) => {
+    const q = O.find((o) => o.s === 0);
+    if (!q) return false;
+    q.s = 1; q.t = performance.now();
+    // queue up ahead of the thread, one behind another: far enough ahead that the thread
+    // reaches the order about a second after it lands (the flight takes a second)
+    q.a = lastCa - (1000 / lastPeriod) * TAU - 1.1 - (queued++ % 22) * 0.24;
+    q.from.copy(screenToWorld(x, y));
+    q.home = q.from.clone();
+    q.order = { onArrive, onServe, onReply, small };
+    if (label && !small) {
+      q.tag = document.createElement('span');
+      q.tag.className = 'gl-tag';
+      q.tag.textContent = label;
+      labels.appendChild(q.tag);
+    }
+    return true;
+  };
+  const waitingOrders = () => O.filter((o) => o.s === 1 || o.s === 2).length;
+
+  // ---------------------------------------------------------------- one frame
   const frame = (now) => {
     const dt = Math.min(64, now - last); last = now;
     const shot = currentShot();
-    // scroll speed is load: the thread spins up and the picture splits (the framing never changes)
     speed += (Math.min(1, Math.abs(journey.v || 0) / 4000) - speed) * 0.12;
     journey.speed = speed;
     rgb.uniforms.amount.value = speed * 0.0045;
-    bloom.strength = 0.75 + speed * 0.7;
+    bloom.strength = 0.75 + speed * 0.7 + memGlow * 0.5;
     if (shot.id !== shotId) { shotId = shot.id; host.dispatchEvent(new CustomEvent('shot', { detail: shot.id })); }
+    power += (powerTarget - power) * (1 - Math.exp(-dt / 120));
+    memGlow *= Math.exp(-dt / 500);
 
-    // opening: dolly in from far away on first load
-    if (document.documentElement.classList.contains('is-loading')) introStart = now; // the dolly waits for the preloader
-    const intro = reduced ? 1 : Math.min(1, (now - introStart) / 2600);
-    const ie = 1 - Math.pow(1 - intro, 4);
+    // ---- the opening. T: seconds since the loader finished
+    if (root.classList.contains('is-loading')) introStart = now;
+    const T = reduced ? 99 : (now - introStart) / 1000;
+    const lap = clamp01(T / 1.35);                       // the comet's first lap
+    const grow = easeInOut(clamp01((T - 0.55) / 1.9));   // the ring grows and tilts into place
+    const light = clamp01((T - 1.1) / 1.2);              // memory and clients light up
+    if (!revealed && T > 1.55) { revealed = true; dispatchEvent(new CustomEvent('elzer0:reveal')); }
+
+    // at the start of the opening, the ring faces the viewer at the loader's size and place
+    const dist = Math.hypot(shot.cam[0] - shot.look[0], shot.cam[1] - shot.look[1], shot.cam[2] - shot.look[2]);
+    const loaderR = introFrom ? introFrom.r : 52;
+    const scale0 = (loaderR * dist * Math.tan((camera.fov * Math.PI) / 360)) / (R * (H / 2));
+    const lift0 = introFrom ? -((introFrom.y - H / 2) / (H / 2)) * dist * Math.tan((camera.fov * Math.PI) / 360) : 0;
 
     px += (tx - px) * 0.05; py += (ty - py) * 0.05;
-    world.position.set(shot.x, shot.lift, 0);
-    world.scale.setScalar(shot.scale);
-    world.rotation.set(py * 0.1, px * 0.18, 0);
-    loop.rotation.x = shot.tilt;
-    loop.rotation.z = shot.spin;
-    camera.position.set(shot.cam[0], shot.cam[1], shot.cam[2] + (1 - ie) * 26);
+    world.position.set(lerp(0, shot.x, grow), lerp(lift0, shot.lift, grow), 0);
+    world.scale.setScalar(lerp(scale0, shot.scale, grow));
+    world.rotation.set(py * 0.1 * grow, px * 0.18 * grow, 0);
+    loop.rotation.x = lerp(0, shot.tilt, grow);
+    loop.rotation.z = lerp(0, shot.spin, grow);
+    camera.position.set(shot.cam[0], shot.cam[1], shot.cam[2]);
     camera.lookAt(look.set(shot.look[0], shot.look[1], shot.look[2]));
     world.updateMatrixWorld(true);
-    host.style.setProperty('--dim', shot.dim.toFixed(3));
-    host.style.setProperty('--shade-l', shot.shadeL.toFixed(3));
-    host.style.setProperty('--intro', ie.toFixed(3));
+    host.style.setProperty('--dim', (shot.dim * grow).toFixed(3));
+    host.style.setProperty('--shade-l', (shot.shadeL * grow).toFixed(3));
+    host.style.setProperty('--intro', T > 0 ? '1' : '0');
+    bandMat.opacity = 0.35 * light;
+    tickMat.opacity = 0.9 * light;
+    clientMat.opacity = 0.85 * light * power;
+    dustMat.opacity = (0.7 + 0.25 * Math.sin(now / 900) + memGlow * 0.6) * light * power;
+    dustMat.color.setRGB(0.27 + memGlow * 0.5, 0.31 + memGlow * 0.3, 0.42 + memGlow * 0.1);
+    ringMat.opacity = 0.85 * (0.35 + 0.65 * power);
 
-    // the thread: free-running, except in the journey where it rides to the slide's stage
-    phase += (dt / shot.period) * (1 + speed * 5);
+    // the thread: one quick lap in the opening, then free-running, except in the journey
+    // where it rides to the slide's stage
+    if (T < 1.35) phase = easeInOut(lap);
+    else phase += (dt / shot.period) * (1 + speed * 5);
+    lastPeriod = shot.period / (1 + speed * 5);
     const free = Math.PI / 2 - phase * TAU;
     const ca = free + angDiff(free, stageAngle(journey.f)) * shot.jw;
     lastCa = ca;
     cursor.position.set(Math.cos(ca) * R, Math.sin(ca) * R, 0);
+    cursor.scale.setScalar(1 + memGlow * 0.8);
+    const trailLen = T < 1.35 ? Math.min(1.25, phase * TAU) : 1.25;
     for (let i = 0; i < TRAIL; i++) {
-      const a = ca + (i / TRAIL) * 1.25 * (1 - shot.jw * 0.7);
+      const a = ca + (i / TRAIL) * trailLen * (1 - shot.jw * 0.7);
       trailPos.set([Math.cos(a) * R, Math.sin(a) * R, 0], i * 3);
-      const f = Math.pow(1 - i / TRAIL, 2.2);
+      const f = Math.pow(1 - i / TRAIL, 2.2) * (0.4 + 0.6 * power);
       trailCol.set([f, f * 0.98, f * 0.95], i * 3);
     }
     trailGeo.attributes.position.needsUpdate = true;
     trailGeo.attributes.color.needsUpdate = true;
 
-    // stages: lit as the thread passes; the section's own stage wears a halo
+    // stages: popped into place during the opening lap, lit as the thread passes; the
+    // section's own stage wears a halo
     const jStage = Math.round(journey.f) % STAGES.length;
     const pulse = Math.sin(now / 300);
     stageNodes.forEach((s, i) => {
       const passing = norm(s.a - ca) < 0.5;
-      if (passing && !wasPassing[i]) host.dispatchEvent(new CustomEvent('stage', { detail: i }));
+      if (passing && !wasPassing[i] && T > 1.35) host.dispatchEvent(new CustomEvent('stage', { detail: i }));
       wasPassing[i] = passing;
+      const pop = T > 1.35 ? 1 : easeOutBack(clamp01((easeInOut(lap) - i / STAGES.length) * STAGES.length / 0.7));
       const focusW = Math.min(1, (shot.focusA === i ? 1 - shot.k : 0) + (shot.focusB === i ? shot.k : 0) + (i === jStage ? shot.jw : 0));
       s.m.material.color.copy(passing || focusW > 0.5 ? ORANGE : WHITE);
-      s.m.scale.setScalar(1 + (passing ? 0.8 : 0) + focusW * 1.4);
+      s.m.scale.setScalar(Math.max(0.001, pop) * (1 + (passing ? 0.8 : 0) + focusW * 1.4 + (1 - grow) * 1.2));
       s.halo.material.opacity = focusW * (0.6 + 0.4 * pulse);
       s.halo.scale.setScalar(1 + focusW * 0.6 + 0.15 * pulse);
-      s.m.getWorldPosition(v2).project(camera);
-      const x = (v2.x * 0.5 + 0.5) * W, y = (-v2.y * 0.5 + 0.5) * H;
+      const [x, y] = toScreen(s.m.getWorldPosition(tmp));
       s.el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
       s.el.classList.toggle('on', passing || focusW > 0.5);
-      s.el.style.opacity = String(Math.max(shot.labels, focusW * (1 - shot.jw)) * ie);
+      const introLabel = T < 3 ? clamp01(pop) * (1 - clamp01((T - 2.4) / 0.6)) : 0;
+      s.el.style.opacity = String(Math.max(shot.labels * grow, focusW * (1 - shot.jw), introLabel));
     });
-    dustMat.opacity = 0.7 + 0.25 * Math.sin(now / 900);
+    flashes.forEach((f) => {
+      const k = (now - f.t) / 700;
+      f.m.material.opacity = k < 1 ? (1 - k) * 0.9 : 0;
+      f.m.scale.setScalar(1 + k * 4);
+    });
 
-    // traffic
-    if (now - lastSpawn > shot.spawn) { spawn(now); lastSpawn = now; }
+    // background traffic, once the opening has lit everything up
+    if (T > 1.7 && power > 0.5 && now - lastSpawn > shot.spawn) { spawn(now); lastSpawn = now; }
+    if (T > 1.7 && T < 1.75 && !reduced) for (let i = 0; i < 14; i++) spawn(now - i * 40); // a first wave of clients
     for (let i = 0; i < MAX; i++) {
       const q = P[i];
       let col = ORANGE, alpha = 0;
@@ -277,21 +371,63 @@ export function startWorld({ canvas, host, labels, reduced, journey }) {
         q.p.copy(loop.localToWorld(ring));
         alpha = 1;
         if (norm(q.a - ca) < 0.09 || now - q.t > 9000) {
-          if (q.cb) { const cb = q.cb; q.cb = null; q.s = 0; cb(); } // the visitor's PING: answered here, no flight back
+          if (q.cb) { const cb = q.cb; q.cb = null; q.s = 0; cb(); } // the visitor's PING: answered here
           else { q.s = 3; q.t = now; q.from.copy(q.p); }
         }
       } else if (q.s === 3) {
         const k = Math.min(1, (now - q.t) / 1100);
-        q.p.lerpVectors(q.from, q.home || world.localToWorld(tmp.copy(clients[q.c])), k * k);
-        col = BLUE; alpha = q.home ? 1 : 1 - k * 0.6;
-        if (k >= 1) { q.s = 0; if (q.cb) { const cb = q.cb; q.cb = null; cb(); } }
+        q.p.lerpVectors(q.from, world.localToWorld(tmp.copy(clients[q.c])), k * k);
+        col = BLUE; alpha = 1 - k * 0.6;
+        if (k >= 1) q.s = 0;
       }
       if (q.s === 0) { pPos.set([0, 0, -999], i * 3); continue; }
       pPos.set([q.p.x, q.p.y, q.p.z], i * 3);
-      pCol.set([col.r * alpha, col.g * alpha, col.b * alpha], i * 3);
+      pCol.set([col.r * alpha * power, col.g * alpha * power, col.b * alpha * power], i * 3);
     }
     pGeo.attributes.position.needsUpdate = true;
     pGeo.attributes.color.needsUpdate = true;
+
+    // the visitor's orders
+    for (let i = 0; i < OMAX; i++) {
+      const q = O[i];
+      let col = ORANGE, alpha = 0;
+      ring.set(Math.cos(q.a) * R, Math.sin(q.a) * R, 0);
+      if (q.s === 1) {
+        const k = Math.min(1, (now - q.t) / 1000);
+        q.p.lerpVectors(q.from, loop.localToWorld(ring), 1 - Math.pow(1 - k, 3));
+        alpha = 0.4 + 0.6 * k;
+        if (k >= 1) { q.s = 2; q.t = now; q.order.onArrive?.(); }
+      } else if (q.s === 2) {
+        q.p.copy(loop.localToWorld(ring));
+        alpha = 0.75 + 0.25 * Math.sin(now / 160 + i);
+        if (power > 0.6 && norm(q.a - ca) < 0.09) {
+          flashAt(q.a, now);
+          memGlow = 1;
+          const reply = q.order.onServe?.() ?? '+OK';
+          if (q.tag) { q.tag.textContent = reply; q.tag.classList.add('is-reply'); }
+          q.s = 3; q.t = now; q.from.copy(q.p);
+        }
+      } else if (q.s === 3) {
+        const k = Math.min(1, (now - q.t) / (q.tag ? 1800 : 1150)); // labelled answers fly slower, to be read
+        q.p.lerpVectors(q.from, q.home, easeInOut(k));
+        col = BLUE; alpha = 1;
+        if (k >= 1) {
+          q.s = 0; q.tag?.remove(); q.tag = null;
+          const o = q.order; q.order = null; o.onReply?.();
+        }
+      }
+      if (q.s === 0) { oPos.set([0, 0, -999], i * 3); continue; }
+      const sz = q.order?.small ? 0.45 : 1;
+      oPos.set([q.p.x, q.p.y, q.p.z], i * 3);
+      oCol.set([col.r * alpha * sz, col.g * alpha * sz, col.b * alpha * sz], i * 3);
+      if (q.tag) {
+        const [x, y, vis] = toScreen(q.p);
+        q.tag.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+        q.tag.style.opacity = vis ? '1' : '0';
+      }
+    }
+    oGeo.attributes.position.needsUpdate = true;
+    oGeo.attributes.color.needsUpdate = true;
 
     composer.render();
   };
@@ -310,5 +446,11 @@ export function startWorld({ canvas, host, labels, reduced, journey }) {
       if (!document.hidden) { cancelAnimationFrame(raf); last = performance.now(); raf = requestAnimationFrame(loopFrame); }
     });
   }
-  return { remeasure: measure, fire };
+  return {
+    remeasure: measure, fire, order,
+    waiting: waitingOrders,
+    // pull the plug: the world goes dark (memory and traffic), then comes back on
+    setPower: (on) => { powerTarget = on ? 1 : 0; },
+    glow: () => { memGlow = 1; },
+  };
 }

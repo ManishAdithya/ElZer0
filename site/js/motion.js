@@ -6,6 +6,7 @@ import { CHAPTERS, SHOTS, STAGES } from './shots.js';
 import { sound } from './sound.js';
 import { startCursor } from './cursor.js';
 import './explain.js'; // applies Simple or Engineer text before headlines are split
+import { startDiner } from './diner.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -23,7 +24,7 @@ let markLoaded = () => {};
 const ready = new Promise((resolve) => {
   const pre = $('#preload');
   if (!pre) { root.classList.remove('is-loading'); resolve(); return; }
-  const arc = $('#preloadArc'), num = $('#preloadN'), k = $('#preloadK');
+  const arc = $('#preloadArc'), num = $('#preloadN'), k = $('#preloadK'), head = $('#preloadHead');
   let target = 8, shown = 0, done = false;
   const steps = { fonts: 35, world: 40, frame: 17 };
   const bump = (name, label) => { target += steps[name]; steps[name] = 0; if (label) k.textContent = label; };
@@ -50,12 +51,26 @@ const ready = new Promise((resolve) => {
     const n = Math.round(shown);
     num.textContent = String(n).padStart(2, '0');
     arc.style.strokeDashoffset = String(100 - shown);
+    if (head) { const a = (shown / 100) * Math.PI * 2; head.setAttribute('cx', (60 + 52 * Math.cos(a)).toFixed(2)); head.setAttribute('cy', (60 + 52 * Math.sin(a)).toFixed(2)); }
     if (n >= 100) finish(); else setTimeout(tick, 16);
   };
   tick();
   setTimeout(finish, 6000); // never hold the page hostage
 });
+// The opening: once the loader is done the 3D ring takes over from it (loop3d.js) and, when
+// it has drawn itself into place, signals elzer0:reveal; the page's text then arrives.
+// Without the 3D world, the text arrives straight away.
+const reveal = new Promise((resolve) => {
+  addEventListener('elzer0:reveal', resolve, { once: true });
+  setTimeout(resolve, 6500); // never hold the text back for long
+});
 ready.then(() => {
+  if (!$('#preload')) return; // only the film page has an opening
+  root.classList.add('is-intro');
+  if (!$('#world') || $('#world').classList.contains('no-gl') || reduced) setTimeout(() => dispatchEvent(new CustomEvent('elzer0:reveal')), 150);
+});
+reveal.then(() => root.classList.remove('is-intro'));
+reveal.then(() => {
   const el = $('#boot');
   if (!el) return;
   const d = new Date(), pad = (n, w = 2) => String(n).padStart(w, '0');
@@ -63,7 +78,7 @@ ready.then(() => {
   if (reduced) { el.textContent = line; return; }
   let i = 0;
   const tick = () => { el.textContent = line.slice(0, i += 3); if (i < line.length) setTimeout(tick, 16); };
-  setTimeout(tick, 1100);
+  setTimeout(tick, 700);
 });
 
 /* ------------------------------------------------------------ the world */
@@ -74,7 +89,11 @@ ready.then(() => {
     import('./loop3d.js')
       .then((m) => {
         markLoaded('world', 'building the ring');
-        worldApi = m.startWorld({ canvas, host, labels: $('#loopLabels'), reduced, journey });
+        const ld = $('#preload svg')?.getBoundingClientRect();
+        const introFrom = ld && ld.width ? { r: (ld.width / 120) * 52, y: ld.top + ld.height / 2 } : null;
+        worldApi = m.startWorld({ canvas, host, labels: $('#loopLabels'), reduced, journey, introFrom });
+        window.__world = worldApi;
+        dispatchEvent(new CustomEvent('elzer0:world', { detail: worldApi }));
         host.classList.add('has-gl');
         requestAnimationFrame(() => requestAnimationFrame(() => markLoaded('frame', 'first frame')));
       })
@@ -376,3 +395,6 @@ if (fine && !reduced) {
     requestAnimationFrame(feed);
   }
 }
+
+/* ------------------------------------------------------------ the restaurant */
+startDiner();

@@ -82,7 +82,13 @@ if (!reduced) {
       decoders.get(e.target)?.play();
     });
   }, { threshold: 0.3 });
-  decoders.forEach((_, el) => io.observe(el));
+  // on the film page the headline waits for the opening to hand the page over
+  let started = false;
+  const go = () => { if (!started) { started = true; decoders.forEach((_, el) => io.observe(el)); } };
+  if (root.classList.contains('is-loading') || root.classList.contains('is-intro')) {
+    addEventListener('elzer0:reveal', go, { once: true });
+    setTimeout(go, 9000);
+  } else go();
 }
 
 /* =====================================================================

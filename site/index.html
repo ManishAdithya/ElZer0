@@ -21,7 +21,7 @@
 <body class="home">
   <a class="skip" href="#main">Skip to content</a>
   <div class="preload" id="preload" aria-hidden="true">
-    <svg viewBox="0 0 120 120"><circle class="preload__track" cx="60" cy="60" r="52"/><circle class="preload__arc" id="preloadArc" cx="60" cy="60" r="52" pathLength="100"/></svg>
+    <svg viewBox="0 0 120 120"><circle class="preload__track" cx="60" cy="60" r="52"/><circle class="preload__arc" id="preloadArc" cx="60" cy="60" r="52" pathLength="100"/><circle class="preload__head" id="preloadHead" cx="112" cy="60" r="3.2"/></svg>
     <p class="preload__n mono"><span id="preloadN">00</span></p>
     <p class="preload__k mono" id="preloadK">loading the event loop</p>
   </div>
@@ -121,6 +121,25 @@
         <div class="analogy__row"><dt data-simple="The order pad">The store</dt><dd data-simple="Memory, where every value is kept, so reading it back is instant.">A HashMap from byte-string keys to strings, lists, hashes and sets.</dd></div>
         <div class="analogy__row"><dt data-simple="The kitchen notebook">The AOF</dt><dd data-simple="An optional log of every change on disk, so nothing is lost if the power goes.">An append-only file, flushed before replies and replayed on start.</dd></div>
       </dl>
+      <div class="diner" id="diner">
+        <p class="diner__head mono"><span class="diner__live" aria-hidden="true"></span><span data-simple="Try it: you run the restaurant">Try it: send commands to the loop</span><span class="diner__stats" id="dinerStats">0 waiting · 0 served</span></p>
+        <div class="diner__orders" role="group" aria-label="Orders">
+          <button type="button" class="diner__btn mono" data-cmd="SET name Ada"><i aria-hidden="true">→</i>SET name Ada</button>
+          <button type="button" class="diner__btn mono" data-cmd="GET name"><i aria-hidden="true">→</i>GET name</button>
+          <button type="button" class="diner__btn mono" data-cmd="INCR visits"><i aria-hidden="true">→</i>INCR visits</button>
+          <button type="button" class="diner__btn mono" data-cmd="DEL name"><i aria-hidden="true">→</i>DEL name</button>
+        </div>
+        <div class="diner__row">
+          <button type="button" class="diner__act mono" id="dinerRush">Rush hour ×30</button>
+          <button type="button" class="diner__act diner__act--plug mono" id="dinerPlug">Pull the plug</button>
+          <label class="diner__switch mono"><input type="checkbox" id="dinerAof" checked><span aria-hidden="true"></span><b data-simple="Kitchen notebook">AOF</b></label>
+        </div>
+        <p class="diner__say" id="dinerSay" aria-live="polite">Pick an order above. It flies to the ring, waits for the waiter, and comes back with an answer.</p>
+        <div class="diner__cols">
+          <div><p class="diner__k mono" data-simple="Order pad · memory">Memory · HashMap</p><ul class="diner__pad mono" id="dinerPad"></ul></div>
+          <div><p class="diner__k mono" data-simple="Kitchen notebook · disk">AOF · append-only file</p><ol class="diner__log mono" id="dinerLog"></ol></div>
+        </div>
+      </div>
     </section>
 
     <!-- ============================================================== the journey -->
