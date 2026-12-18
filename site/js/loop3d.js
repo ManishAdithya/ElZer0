@@ -184,7 +184,16 @@ export function startWorld({ canvas, host, labels, reduced, journey, introFrom =
     camera.aspect = W / H;
     camera.updateProjectionMatrix();
   };
+  // 'beside' shots put the ring in the free space to the right of their section's content
+  let besideRight = 0;
+  const measureBeside = () => {
+    const el = document.querySelector('[data-ring-beside]');
+    // layout positions, not on-screen boxes: the section's tilt-in animation skews those mid-scroll.
+    // The headline is allowed to run wider than the column, so it is left out.
+    besideRight = el ? el.offsetLeft + Math.max(...[...el.children].filter((c) => !c.matches('.mega')).map((c) => c.offsetLeft + c.offsetWidth)) : 0;
+  };
   const measureAnchors = () => {
+    measureBeside();
     anchors = sections.map((s) => ({ id: s.id, top: s.getBoundingClientRect().top + scrollY - innerHeight * 0.5 })).sort((x, y) => x.top - y.top);
     anchors[0].top = -Infinity;
   };
@@ -201,10 +210,24 @@ export function startWorld({ canvas, host, labels, reduced, journey, introFrom =
 
   const lerp = (a, b, t) => a + (b - a) * t;
   const smooth = (t) => t * t * (3 - 2 * t);
-  const resolve = (shot) => ({ ...shot,
-    x: shot.x === 'hero' ? (wide ? Math.min(3.3, (W / H) * 1.6) : 0) : shot.x,
-    scale: shot.x === 'hero' && !wide ? 0.8 : shot.scale,
-    spin: shot.journey ? spinFor(journey.f) : shot.spin ?? 0 });
+  const besideFit = (shot) => {
+    // centre the ring in the space right of the content, scaled to fit inside it
+    const free = W - besideRight - 24;
+    if (free < 380) return null;                    // too narrow: leave it behind the content
+    const dist = Math.hypot(shot.cam[0] - shot.look[0], shot.cam[1] - shot.look[1], shot.cam[2] - shot.look[2]);
+    const half = dist * Math.tan((camera.fov * Math.PI) / 360);   // world units from centre to top edge
+    const cx = besideRight + 24 + free / 2;
+    const x = ((cx / W) * 2 - 1) * half * (W / H);
+    const fit = (0.42 * free * half) / (R * (H / 2)); // the ring's radius on screen: 42% of the free width
+    return { x, scale: Math.min(shot.scale, fit) };
+  };
+  const resolve = (shot) => {
+    const b = shot.x === 'beside' ? besideFit(shot) : null;
+    return { ...shot,
+      x: shot.x === 'hero' ? (wide ? Math.min(3.3, (W / H) * 1.6) : 0) : shot.x === 'beside' ? (b ? b.x : 0) : shot.x,
+      scale: shot.x === 'hero' && !wide ? 0.8 : b ? b.scale : shot.x === 'beside' ? 0.8 : shot.scale,
+      spin: shot.journey ? spinFor(journey.f) : shot.spin ?? 0 };
+  };
   // the blended shot for the current scroll position
   const currentShot = () => {
     const y = scrollY;
@@ -214,7 +237,9 @@ export function startWorld({ canvas, host, labels, reduced, journey, introFrom =
     const next = anchors[i + 1];
     let k = 0, b = a;
     if (next) {
-      const from = Math.max(anchors[i].top, next.top - H * 0.9);
+      // blend to the next shot only while the next section rises from the bottom of the
+      // screen to its middle, so a long section keeps its own shot until its very end
+      const from = Math.max(anchors[i].top, next.top - H * 0.5);
       k = smooth(Math.min(1, Math.max(0, (y - from) / Math.max(1, next.top - from))));
       b = resolve(SHOTS[next.id]);
     }

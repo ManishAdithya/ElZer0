@@ -1563,3 +1563,6 @@ html.is-intro .hero__copy > *, html.is-intro .bar, html.is-loading .bar { transi
   .diner__steps li { padding: 30px 4px 8px; text-align: center; font-size: 10px; }
   .diner__steps li::before { left: 50%; top: 8px; translate: -50% 0; }
 }
+
+/* the restaurant keeps to a column, leaving the space beside it to the ring */
+@media (min-width: 1100px) { .chapter--what > * { max-width: 640px; } .chapter--what .mega { max-width: none; } }
