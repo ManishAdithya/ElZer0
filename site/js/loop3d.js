@@ -48,9 +48,12 @@ const dotTexture = () => {
 export function startWorld({ canvas, host, labels, reduced, journey, introFrom = null }) {
   const root = document.documentElement;
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
-  // resolution adapts to the machine: start at up to 1.5x and step down if frames run long
-  const RATIOS = [1.5, 1.25, 1, 0.8, 0.65];
-  let ratioIdx = RATIOS.findIndex((r) => r <= Math.min(devicePixelRatio || 1, 1.5));
+  // Phones and tablets get a lighter world: no bloom pass (the glow comes from the soft dot
+  // textures instead), fewer particles, and a resolution that stays sharp. Resolution adapts to
+  // the machine: it steps down if frames keep running long, but on a phone never below 1.25x.
+  const LITE = matchMedia('(pointer: coarse)').matches || innerWidth < 760;
+  const RATIOS = LITE ? [2, 1.75, 1.5, 1.25] : [1.5, 1.25, 1, 0.8, 0.65];
+  let ratioIdx = RATIOS.findIndex((r) => r <= Math.min(devicePixelRatio || 1, RATIOS[0]));
   if (ratioIdx < 0) ratioIdx = RATIOS.length - 1;
   renderer.setPixelRatio(RATIOS[ratioIdx]);
   renderer.setClearColor(0x000000, 0);
@@ -71,7 +74,7 @@ export function startWorld({ canvas, host, labels, reduced, journey, introFrom =
   // narrower than a pixel when the resolution steps down, and then parts of it vanish; a
   // line is always drawn at least one pixel wide, so the ring never breaks up.
   const ringMat = new THREE.MeshBasicMaterial({ color: 0xc9d1e0, transparent: true, opacity: 0.85 });
-  loop.add(new THREE.Mesh(new THREE.TorusGeometry(R, 0.016, 8, 512), ringMat));
+  loop.add(new THREE.Mesh(new THREE.TorusGeometry(R, LITE ? 0.024 : 0.016, 8, 512), ringMat));
   const ringLineMat = new THREE.LineBasicMaterial({ color: 0xdfe5ef, transparent: true, opacity: 0.9 });
   {
     const pts = [];
@@ -131,7 +134,7 @@ export function startWorld({ canvas, host, labels, reduced, journey, introFrom =
     f.m.position.set(Math.cos(a) * R, Math.sin(a) * R, 0.01);
   };
 
-  const CLIENTS = 46, clients = [];
+  const CLIENTS = LITE ? 24 : 46, clients = [];
   const clientMat = new THREE.PointsMaterial({ color: 0x8b95aa, size: 0.07, transparent: true, opacity: 0.85 });
   {
     const pos = new Float32Array(CLIENTS * 3);
@@ -147,7 +150,7 @@ export function startWorld({ canvas, host, labels, reduced, journey, introFrom =
   }
 
   // keys resting in memory, inside the ring
-  const DUST = 900;
+  const DUST = LITE ? 320 : 900;
   const dustMat = new THREE.PointsMaterial({ color: 0x46506a, size: 0.025, transparent: true, opacity: 0.7 });
   {
     const pos = new Float32Array(DUST * 3);
@@ -210,10 +213,12 @@ export function startWorld({ canvas, host, labels, reduced, journey, introFrom =
     W = innerWidth; H = innerHeight; wide = W > 900;
     const pr = renderer.getPixelRatio();
     renderer.setSize(W, H, false);
-    composer.setPixelRatio(pr);
-    composer.setSize(W, H);
-    // the glow is soft anyway: render it at half resolution, a quarter of the work
-    bloom.setSize(Math.round((W * pr) / 2), Math.round((H * pr) / 2));
+    if (!LITE) { // phones skip the bloom pass entirely, so they never allocate its buffers
+      composer.setPixelRatio(pr);
+      composer.setSize(W, H);
+      // the glow is soft anyway: render it at half resolution, a quarter of the work
+      bloom.setSize(Math.round((W * pr) / 2), Math.round((H * pr) / 2));
+    }
     camera.aspect = W / H;
     camera.updateProjectionMatrix();
   };
@@ -502,8 +507,8 @@ export function startWorld({ canvas, host, labels, reduced, journey, introFrom =
     });
 
     // background traffic, once the opening has lit everything up
-    if (T > 1.7 && power > 0.5 && now - lastSpawn > shot.spawn) { spawn(now); lastSpawn = now; }
-    if (T > 1.7 && T < 1.75 && !reduced) for (let i = 0; i < 14; i++) spawn(now - i * 40); // a first wave of clients
+    if (T > 1.7 && power > 0.5 && now - lastSpawn > shot.spawn * (LITE ? 2.2 : 1)) { spawn(now); lastSpawn = now; }
+    if (T > 1.7 && T < 1.75 && !reduced) for (let i = 0; i < (LITE ? 7 : 14); i++) spawn(now - i * 40); // a first wave of clients
     for (let i = 0; i < MAX; i++) {
       const q = P[i];
       let col = ORANGE, alpha = 0;
@@ -576,12 +581,12 @@ export function startWorld({ canvas, host, labels, reduced, journey, introFrom =
     oGeo.attributes.position.needsUpdate = true;
     oGeo.attributes.color.needsUpdate = true;
 
-    composer.render();
+    if (LITE) renderer.render(scene, camera); else composer.render();
   };
 
   // compile every shader now, while the loader is still on screen, so nothing has to compile
   // mid-scroll the first time an effect appears (that is what caused the first-pass hitches)
-  try { renderer.compile(scene, camera); composer.render(); } catch (e) { /* the frame loop will compile instead */ }
+  try { renderer.compile(scene, camera); if (LITE) renderer.render(scene, camera); else composer.render(); } catch (e) { /* the frame loop will compile instead */ }
 
   // one frame per animation tick; in reduced motion, redraw only when the page scrolls
   const loopFrame = (now) => { frame(now); if (!document.hidden) raf = requestAnimationFrame(loopFrame); };

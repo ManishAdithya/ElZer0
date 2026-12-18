@@ -1587,3 +1587,23 @@ html.is-intro .hero__copy > *, html.is-intro .bar, html.is-loading .bar { transi
 /* while the ring is in the window, lift the darkening that small screens put over the world */
 @media (max-width: 900px) { html.ring-window .world__shade { background: rgba(6, 7, 10, 0.2); } }
 .gl-tag.is-left { margin-left: -12px; translate: -100% 0; }
+
+/* ------------------------------------------------------------ phones */
+@media (pointer: coarse), (max-width: 759px) {
+  /* full-screen film layers cost every frame on a phone GPU */
+  .film__grain, .film::after { display: none; }
+}
+@media (max-width: 760px) {
+  /* the slides: one box, not boxes inside boxes */
+  .journey .slide { padding: 20px 16px; gap: 18px; border-radius: 16px; }
+  .journey .spec-box { padding: 0; min-height: 0; background: none; border: 0; }
+  .journey .slide__title { font-size: 26px; }
+  .journey .slide__src { word-break: break-word; }
+  /* their sticky header: one compact, scrollable row */
+  .journey.is-static .journey__hud { padding: 10px 0 8px; }
+  .journey__hud .eyebrow { display: none; }
+  .journey__steps { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; gap: 5px; font-size: 11px; }
+  .journey__steps::-webkit-scrollbar { display: none; }
+  .journey__steps li { flex: 0 0 auto; padding: 6px 10px; }
+  .journey__bar { margin-top: 8px; }
+}
