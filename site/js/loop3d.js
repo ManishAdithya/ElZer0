@@ -28,6 +28,23 @@ const clamp01 = (v) => Math.min(1, Math.max(0, v));
 const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 const easeOutBack = (t) => { const c = 1.7; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
 
+// a soft round dot, drawn once, for particles that should read as glowing discs
+let dotTex = null;
+const dotTexture = () => {
+  if (dotTex) return dotTex;
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0, 'rgba(255,255,255,1)');
+  grad.addColorStop(0.45, 'rgba(255,255,255,0.85)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 64);
+  dotTex = new THREE.CanvasTexture(c);
+  return dotTex;
+};
+
 export function startWorld({ canvas, host, labels, reduced, journey, introFrom = null }) {
   const root = document.documentElement;
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
@@ -148,14 +165,23 @@ export function startWorld({ canvas, host, labels, reduced, journey, introFrom =
   const pGeo = new THREE.BufferGeometry();
   pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
   pGeo.setAttribute('color', new THREE.BufferAttribute(pCol, 3));
-  scene.add(new THREE.Points(pGeo, new THREE.PointsMaterial({ size: 0.11, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })));
+  // Particles move anywhere, and unused ones are parked out of sight. three.js would compute
+  // their bounding box once and could then skip the whole layer as off-screen forever, so
+  // these layers are never culled.
+  const traffic = new THREE.Points(pGeo, new THREE.PointsMaterial({ size: 0.11, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+  traffic.frustumCulled = false;
+  scene.add(traffic);
   // the visitor's orders are drawn bigger, on their own layer
   const OMAX = 48;
   const oPos = new Float32Array(OMAX * 3), oCol = new Float32Array(OMAX * 3);
   const oGeo = new THREE.BufferGeometry();
   oGeo.setAttribute('position', new THREE.BufferAttribute(oPos, 3));
   oGeo.setAttribute('color', new THREE.BufferAttribute(oCol, 3));
-  scene.add(new THREE.Points(oGeo, new THREE.PointsMaterial({ size: 0.26, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })));
+  // each order is an orange glow with a bright white core, so it is easy to follow
+  const orderGlow = new THREE.Points(oGeo, new THREE.PointsMaterial({ size: 1.25, vertexColors: true, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, map: dotTexture() }));
+  const orderCore = new THREE.Points(oGeo, new THREE.PointsMaterial({ size: 0.38, color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, map: dotTexture() }));
+  orderGlow.frustumCulled = false; orderCore.frustumCulled = false;
+  scene.add(orderGlow, orderCore);
   const blank = () => ({ s: 0, t: 0, a: 0, c: 0, from: new THREE.Vector3(), p: new THREE.Vector3(), home: null, cb: null, tag: null, order: null });
   const P = Array.from({ length: MAX }, blank);
   const O = Array.from({ length: OMAX }, blank);
