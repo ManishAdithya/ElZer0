@@ -1568,3 +1568,28 @@ $$('.cmd').forEach((c) => {
     setTimeout(() => { b.textContent = 'copy'; b.classList.remove('done'); }, 1400);
   });
 });
+
+/* =====================================================================
+   The film: nothing is downloaded until play is pressed; it pauses
+   when it is scrolled away.
+   ===================================================================== */
+{
+  const box = $('#reel'), video = $('#reelVideo'), play = $('#reelPlay');
+  if (box && video && play) {
+    const playing = (on) => document.documentElement.classList.toggle('reel-on', on);
+    play.addEventListener('click', () => {
+      box.classList.add('is-open');
+      video.controls = true;
+      video.play().catch(() => {});
+      video.focus({ preventScroll: true });
+    });
+    video.addEventListener('play', () => playing(true));
+    video.addEventListener('pause', () => playing(false));
+    video.addEventListener('ended', () => {
+      playing(false);
+      if (document.fullscreenElement) return;
+      box.classList.remove('is-open'); video.controls = false; video.load(); // back to the poster
+    });
+    new IntersectionObserver(([e]) => { if (!e.isIntersecting && !video.paused && !document.fullscreenElement) video.pause(); }).observe(box);
+  }
+}

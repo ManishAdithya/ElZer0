@@ -45,8 +45,10 @@ export function startCursor({ color = '#ff6a2b' } = {}) {
   addEventListener('pointermove', (e) => {
     if (e.pointerType && e.pointerType !== 'mouse') return;
     px = e.clientX; py = e.clientY;
-    if (!seen || !inside) { seen = true; inside = true; reset(); }
     const t = e.target instanceof Element ? e.target : null;
+    // the video's own controls use the normal pointer
+    if (t?.closest('video')) { inside = false; hot = text = false; root.classList.remove('cur-hot', 'cur-text'); return; }
+    if (!seen || !inside) { seen = true; inside = true; reset(); }
     hot = !!t?.closest(HOT);
     text = !!t?.closest(TEXT);
     root.classList.toggle('cur-hot', hot);

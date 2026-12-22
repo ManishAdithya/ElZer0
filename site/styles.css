@@ -1607,3 +1607,32 @@ html.is-intro .hero__copy > *, html.is-intro .bar, html.is-loading .bar { transi
   .journey__steps li { flex: 0 0 auto; padding: 6px 10px; }
   .journey__bar { margin-top: 8px; }
 }
+
+/* ------------------------------------------------------------ the film */
+.reel { min-height: 100vh; padding-top: 100px; padding-bottom: 80px; align-items: center; text-align: center; }
+.reel .chapter__k { margin-bottom: 16px; }
+.reel .mega { font-size: clamp(28px, 4vw, 60px); }
+.reel__frame {
+  position: relative; width: min(100%, calc(64vh * 16 / 9)); aspect-ratio: 16 / 9; margin-top: 30px;
+  border: 1px solid var(--border-2); border-radius: 18px; overflow: hidden; background: var(--bg);
+}
+.reel__frame video { display: block; width: 100%; height: 100%; object-fit: cover; }
+html.has-cur .reel__frame video { cursor: auto !important; }
+.reel__play {
+  position: absolute; left: 50%; bottom: 7%; width: 76px; height: 76px; margin-left: -38px; padding: 0;
+  display: grid; place-items: center; border: 0; border-radius: 50%; background: var(--accent); color: var(--bg);
+  transition: background 0.2s;
+}
+.reel__play::before { content: ""; position: absolute; inset: -400vh -400vw; } /* the whole picture is the button */
+.reel__play:hover, .reel__play:focus-visible { background: var(--text); }
+.reel__play svg { width: 34px; fill: currentColor; }
+.reel__frame.is-open .reel__play { display: none; }
+.reel__cap { margin: 18px 0 0; font-size: 12.5px; color: var(--text-2); }
+@media (max-width: 760px) {
+  .reel { min-height: 0; padding-top: 110px; padding-bottom: 90px; }
+  .reel__frame { border-radius: 12px; }
+  .reel__play { width: 52px; height: 52px; margin-left: -26px; bottom: 5%; }
+  .reel__play svg { width: 24px; }
+}
+/* the dial's phase names need room beside the text column */
+@media (max-width: 1620px) { .dial__phases { display: none; } }

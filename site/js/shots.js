@@ -28,6 +28,7 @@ export const SHOTS = {
   limits: S({ cam: [0, 0, 17], tilt: -0.9, scale: 0.7, dim: 0.66, spawn: 140 }),
   'get-started': focusShot(0, { dim: 0.62 }),
   // the film's own chapters
+  film: S({ dim: 0.9, spawn: 200, period: 5200 }),
   what: S({ x: 'beside', lift: 0, scale: 0.84, tilt: -0.85, dim: 0.12, shadeL: 0.35, labels: 1, spawn: 650, period: 5200 }),
   thread: S({ cam: [0, 0, 19], tilt: -0.85, scale: 0.62, dim: 0.42, spawn: 30, period: 3000 }),
   memory: S({ cam: [0, 7.6, 2.4], tilt: -1.52, scale: 1.25, dim: 0.5, spawn: 90 }),
@@ -53,5 +54,5 @@ export const CHAPTERS = {
   overview: 'cold open', loop: 'one trip', features: 'the keyspace', console: 'read', stream: 'parse',
   expiry: 'cron · expiry', blocking: 'execute · blocked', aof: 'aof flush', architecture: 'the whole loop',
   benchmarks: 'full speed', commands: 'execute', limits: 'one thread', 'get-started': 'select() · you',
-  what: 'what is this?', thread: 'one thread', memory: 'memory', persist: 'aof', speed: 'full speed', enter: 'select() · you', lab: 'the lab',
+  film: 'the film', what: 'what is this?', thread: 'one thread', memory: 'memory', persist: 'aof', speed: 'full speed', enter: 'select() · you', lab: 'the lab',
 };

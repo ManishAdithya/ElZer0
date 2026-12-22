@@ -589,7 +589,8 @@ export function startWorld({ canvas, host, labels, reduced, journey, introFrom =
   try { renderer.compile(scene, camera); if (LITE) renderer.render(scene, camera); else composer.render(); } catch (e) { /* the frame loop will compile instead */ }
 
   // one frame per animation tick; in reduced motion, redraw only when the page scrolls
-  const loopFrame = (now) => { frame(now); if (!document.hidden) raf = requestAnimationFrame(loopFrame); };
+  // while the film plays it covers the ring: leave the GPU to the video
+  const loopFrame = (now) => { if (shotId !== 'film' || !root.classList.contains('reel-on')) frame(now); if (!document.hidden) raf = requestAnimationFrame(loopFrame); };
   if (reduced) {
     let t = performance.now();
     for (let i = 0; i < 120; i++) { t += 33; frame(t); }

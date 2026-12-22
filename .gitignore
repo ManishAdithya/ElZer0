@@ -6,3 +6,4 @@ target/
 .vscode/
 .claude/
 bench/*.jar
+demo/
